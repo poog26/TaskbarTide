@@ -12,6 +12,7 @@ internal sealed record Options
     public bool HideFullscreen { get; init; } = true;
     public bool Startup { get; init; }
     public int ScaleMode { get; init; }
+    public bool AllowNonzeroBaseline { get; init; }
     public double DownMbps { get; init; } = 100;
     public double UpMbps { get; init; } = 20;
     public string Adapter { get; init; } = "";

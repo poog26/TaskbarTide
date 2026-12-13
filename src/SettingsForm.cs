@@ -26,6 +26,7 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox units = Choices("Bytes per second (B/s)", "Bits per second (bit/s)");
     private readonly ComboBox history = Choices("30 seconds", "60 seconds", "120 seconds");
     private readonly ComboBox scaleMode = Choices("Adaptive per direction", "Shared adaptive", "Manual");
+    private readonly CheckBox nonzeroBaseline = Check("Allow a &nonzero baseline for steady traffic");
     private readonly NumericUpDown down = SpeedLimit();
     private readonly NumericUpDown up = SpeedLimit();
     private readonly CheckBox locked = Check("&Lock the strip in place");
@@ -184,7 +185,7 @@ internal sealed class SettingsForm : Form
 
         foreach (var combo in new[] { theme, layout, palette, adapter, units, history, scaleMode })
             combo.SelectedIndexChanged += (_, _) => RefreshPreview();
-        foreach (var check in new[] { graphs, filled, locked, hideFullscreen, startup })
+        foreach (var check in new[] { graphs, filled, nonzeroBaseline, locked, hideFullscreen, startup })
             check.CheckedChanged += (_, _) => RefreshPreview();
         down.TextChanged += (_, _) => RefreshPreview();
         up.TextChanged += (_, _) => RefreshPreview();
@@ -212,6 +213,7 @@ internal sealed class SettingsForm : Form
         AddField(form, "Traffic &units", units);
         AddField(form, "Graph &history", history);
         AddField(form, "Graph &scale", scaleMode);
+        AddWide(form, nonzeroBaseline);
         AddField(form, "&Download (Mbps)", down);
         AddField(form, "&Upload (Mbps)", up);
         AddWide(form, Caption("Manual limits always use decimal Mbps.", new Padding(0, 6, 0, 2)));
@@ -256,6 +258,7 @@ internal sealed class SettingsForm : Form
         units.SelectedIndex = options.Bits ? 1 : 0;
         history.SelectedIndex = Array.IndexOf(HistorySeconds, options.Seconds);
         scaleMode.SelectedIndex = options.ScaleMode;
+        nonzeroBaseline.Checked = options.AllowNonzeroBaseline;
         down.Value = (decimal)options.DownMbps;
         up.Value = (decimal)options.UpMbps;
         for (int i = 0; i < adapter.Items.Count; i++)
@@ -282,6 +285,7 @@ internal sealed class SettingsForm : Form
         Bits = units.SelectedIndex == 1,
         Seconds = HistorySeconds[history.SelectedIndex],
         ScaleMode = scaleMode.SelectedIndex,
+        AllowNonzeroBaseline = nonzeroBaseline.Checked,
         DownMbps = editing ? PreviewLimit(down, previewPlot.Settings.DownMbps) : (double)down.Value,
         UpMbps = editing ? PreviewLimit(up, previewPlot.Settings.UpMbps) : (double)up.Value,
         Adapter = ((AdapterChoice)adapter.SelectedItem!).Id,
@@ -295,6 +299,7 @@ internal sealed class SettingsForm : Form
         if (loading)
             return;
         filled.Enabled = graphs.Checked;
+        nonzeroBaseline.Enabled = scaleMode.SelectedIndex == 0;
         down.Enabled = up.Enabled = scaleMode.SelectedIndex == 2;
         previewPlot.Settings = ReadOptions(editing: true);
         preview.Invalidate();

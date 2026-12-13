@@ -15,7 +15,8 @@ Check(Speed(1048575) == "1.0 MiB/s", "rounding at unit boundary");
 var history = new Readings();
 for (int i = 0; i <= 120; i++) history.Add(i, 0, 0, 0);
 Check(history.Count == 120 && history[0, 0] == 1 && history[0, 119] == 120, "rolling history order");
-var auto = new Options();
+var defaults = new Options();
+var auto = defaults with { AllowNonzeroBaseline = true };
 var shared = auto with { ScaleMode = 1 };
 var manual = auto with { ScaleMode = 2, DownMbps = 10, UpMbps = 0.25 };
 history.Add(1_000_000, 230, 30, 40);
@@ -38,6 +39,8 @@ traffic.Add(double.NaN, double.NaN, 100, 95);
 traffic.Add(581 * 1024, 4.8 * 1048576, 100, 95);
 for (int j = 0; j < 58; j++)
     traffic.Add((j == 57 ? 531 : 400 + j % 50) * 1024, (j % 2 == 0 ? 95 : 31) * 1024, 100, 95);
+var zeroBased = traffic.Scale(0, Options.Parse("{\"ScaleMode\":0}"));
+Check(zeroBased.Floor == 0 && zeroBased.Fraction(zeroBased.Peak) <= 0.8, "existing preferences use zero with headroom until zoom is enabled");
 var download = traffic.Scale(0, auto);
 var upload = traffic.Scale(1, auto);
 Check(download.Floor > 0 && download.Fraction(400 * 1024) > 0 && download.Fraction(581 * 1024) < 1 &&
@@ -57,4 +60,4 @@ traffic.Add(0, 0, 100, 95);
 Check(traffic.Scale(0, auto).Floor == 0, "real drop to idle restores zero immediately");
 Check(Format(0, 125_000, true) == "1.0 Mbps" && Amount(1048576) == "1.0 MiB", "bit rates and byte totals");
 Check(Options.Parse(System.Text.Json.JsonSerializer.Serialize(manual)) == manual, "preferences round trip");
-Check(Options.Parse("{broken") == auto && Options.Parse("{\"DownMbps\":0}").DownMbps == 0.01, "invalid settings recovery");
+Check(Options.Parse("{broken") == defaults && Options.Parse("{\"DownMbps\":0}").DownMbps == 0.01, "invalid settings recovery");

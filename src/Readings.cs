@@ -63,7 +63,7 @@ internal sealed class Readings
 
         // Zoom sustained traffic without magnifying counter jitter.
         double floor = 0;
-        if (!shared && valid >= 4 && peak >= 128 && low >= peak / 2)
+        if (options.AllowNonzeroBaseline && !shared && valid >= 4 && peak >= 128 && low >= peak / 2)
         {
             double padding = Math.Max((peak - low) * 0.1, peak * 0.05);
             double tick = Math.Pow(2, Math.Floor(Math.Log2(padding)));

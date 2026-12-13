@@ -28,7 +28,9 @@ Right-click → **Settings** to preview the strip before saving. You can also la
 
 ![Network settings with a live preview and separate manual limits](images/settings.png)
 
-**Automatic** gives each direction its own scale. For sustained traffic, the graph zooms in on the visible range and highlights the nonzero lower label. Bursty traffic uses a zero baseline. **Shared automatic** keeps both directions on the same zero-based scale. Both modes leave at least 20% of the chart above the largest visible reading. A spike stops affecting the scale when it leaves the displayed window.
+**Adaptive per direction** starts both graphs at zero by default. In **Settings → Network**, enable **Allow a nonzero baseline for steady traffic** to zoom in on sustained rates. The lower label is highlighted when the baseline rises above zero. Bursty traffic still starts at zero.
+
+**Shared adaptive** keeps both directions on the same zero-based scale. Both adaptive modes leave at least 20% of the chart above the largest visible reading. A spike stops affecting the scale when it leaves the displayed window.
 
 **Manual** sets separate ceilings in decimal Mbps, regardless of the display units. For a 100/20 Mbps connection, enter 100 for download and 20 for upload. Only the chart is capped; readings, peaks and totals still reflect the measured traffic.
 
