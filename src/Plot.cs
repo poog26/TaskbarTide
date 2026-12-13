@@ -29,6 +29,26 @@ internal sealed class Plot : IDisposable
     readonly StringFormat far = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far };
     readonly Sampler sampler;
     readonly Readings data;
+    const int GraphLeft = 23, GraphWidth = 276, FirstGraphTop = 84, GraphHeight = 38, RowHeight = 81;
+    public static readonly Rectangle RangeButton = new(298, 18, 88, 25);
+    int inspectedAge = -1;
+
+    public bool Inspect(Point point)
+    {
+        int y = point.Y - FirstGraphTop;
+        int index = y >= 0 && y < 4 * RowHeight && y % RowHeight <= GraphHeight
+            ? data.IndexAt((point.X - GraphLeft) / (double)GraphWidth, Settings.Seconds) : -1;
+        int age = index < 0 ? -1 : data.Count - 1 - index;
+        if (age == inspectedAge) return false;
+        inspectedAge = age;
+        return true;
+    }
+
+    public void AdvanceInspection()
+    {
+        // Keep the selected instant under inspection as the traces scroll left.
+        if (inspectedAge >= 0 && ++inspectedAge >= Settings.Seconds) inspectedAge = -1;
+    }
 
     public Options Settings { get; set; } = new();
     public Color TaskbarColor { get; set; } = Dark;
@@ -130,14 +150,18 @@ internal sealed class Plot : IDisposable
             g.DrawLine(wave, 36, 29, 40, 29);
         }
         Text(g, brush, "Taskbar Tide", title, ink, 55, 8);
-        Text(g, brush, "LIVE PERFORMANCE", small, muted, 56, 37);
-        Rounded(g, brush, new RectangleF(298, 18, 88, 25), 12, card, outline);
-        Text(g, brush, $"Last {Settings.Seconds} s", label, ink, 311, 22);
+        int selected = inspectedAge >= 0 ? end - 1 - inspectedAge : -1;
+        bool inspecting = selected >= start;
+        string status = inspecting ? $"AT {data.TimeAt(selected):HH:mm:ss}   ·   {inspectedAge} s ago" : "LIVE   ·   Hover a graph to inspect";
+        Text(g, brush, status, small, inspecting ? brand : muted, 56, 37);
+        Rounded(g, brush, RangeButton, 12, card, outline);
+        Text(g, brush, $"Last {Settings.Seconds} s", label, ink, 308, 22);
+        Text(g, brush, "›", label, brand, 374, 21);
 
         for (int metric = 0; metric < Names.Length; metric++)
         {
-            float top = 54 + metric * 81;
-            double current = Current(metric, end);
+            float top = FirstGraphTop - 30 + metric * RowHeight;
+            double current = inspecting ? data[metric, selected] : Current(metric, end);
             var axis = data.Scale(metric, Settings);
             bool clipped = axis.Clipped;
             Color accent = Accent(metric, card, ink);
@@ -152,8 +176,22 @@ internal sealed class Plot : IDisposable
             }
             Text(g, brush, Format(metric, current), reading, accent, 375, top + 4, clipped ? 103 : 165, true);
 
-            var box = new RectangleF(23, top + 30, 276, 38);
+            var box = new RectangleF(GraphLeft, top + 30, GraphWidth, GraphHeight);
             Graph(g, metric, box, start, end, axis, accent, rule, warning, true);
+            if (inspecting)
+            {
+                float x = box.Right - inspectedAge * box.Width / (Settings.Seconds - 1);
+                using var cursor = new Pen(Color.FromArgb(160, ink));
+                g.DrawLine(cursor, x, box.Top, x, box.Bottom);
+                if (!double.IsNaN(current))
+                {
+                    float y = box.Bottom - box.Height * (float)axis.Fraction(current);
+                    brush.Color = card;
+                    g.FillEllipse(brush, x - 4, y - 4, 8, 8);
+                    brush.Color = accent;
+                    g.FillEllipse(brush, x - 2.5f, y - 2.5f, 5, 5);
+                }
+            }
             Text(g, brush, Format(metric, axis.Ceiling), small, clipped ? warning : muted, 375, box.Top - 5, 68, true);
             Text(g, brush, Format(metric, (axis.Floor + axis.Ceiling) / 2), small, muted, 375, box.Top + box.Height / 2 - 5, 68, true);
             Text(g, brush, Format(metric, axis.Floor), small, axis.Floor > 0 ? accent : muted, 375, box.Bottom - 7, 68, true);

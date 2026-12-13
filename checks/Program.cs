@@ -25,7 +25,7 @@ Check(history.Scale(1, shared).Ceiling == high && history.Scale(0, shared).Ceili
 Check(history.Scale(0, manual).Ceiling == 1_250_000 && history.Scale(1, manual).Ceiling == 31_250, "manual decimal Mbps conversion");
 for (int j = 0; j < 32; j++) history.Add(1000, 0, 31, 41);
 var shortWindow = auto with { Seconds = 30 };
-Check(history.Scale(0, auto).Ceiling < high / 100 && history.Scale(0, auto).Peak == 1_000_000 && history.Scale(0, shortWindow).Peak == 1000, "spike decays without losing historical peak");
+Check(history.Scale(0, auto).Ceiling == high && history.Scale(0, shortWindow).Ceiling < high / 100, "spike retains headroom only while visible");
 Check(history.Scale(0, shortWindow).Floor > 0 && history.Scale(0, auto).Floor == 0, "zoom follows selected window");
 Check(history.Scale(0, manual).Ceiling == 1_250_000 && history.Scale(2, manual).Ceiling == 100, "fixed scale independent of history");
 history.ClearNetwork();
@@ -42,7 +42,16 @@ var download = traffic.Scale(0, auto);
 var upload = traffic.Scale(1, auto);
 Check(download.Floor > 0 && download.Fraction(400 * 1024) > 0 && download.Fraction(581 * 1024) < 1 &&
     download.Fraction(581 * 1024) - download.Fraction(400 * 1024) > 0.6, "steady 400–581 KiB/s fills most of the graph without clipping");
-Check(upload.Floor == 0 && upload.Clipped && upload.Fraction(upload.Peak) == 1, "bursty uploads retain zero and spike markers");
+Check(download.Fraction(download.Peak) <= 0.8 && upload.Floor == 0 && upload.Fraction(upload.Peak) <= 0.8,
+    "zoomed and bursty traffic leave at least 20% headroom");
+var common = traffic.Scale(0, shared);
+Check(common.Ceiling == traffic.Scale(1, shared).Ceiling && common.Fraction(upload.Peak) <= 0.8,
+    "larger upload spike sets shared headroom");
+Check(traffic.Scale(1, manual).Clipped && traffic.Scale(1, manual).Fraction(upload.Peak) == 1,
+    "manual ceilings still clip at the requested limit");
+Check(traffic.IndexAt(0, 60) == 0 && traffic.IndexAt(1, 60) == 59 && traffic.IndexAt(0, 120) == -1,
+    "history inspection skips empty space and reaches both endpoints");
+Check(history.IndexAt(0, 30) == 90 && history.IndexAt(1, 30) == 119, "inspection follows the selected rolling window");
 Check(traffic.Scale(0, shared).Floor == 0 && traffic.Scale(0, manual).Floor == 0, "shared and manual axes stay zero-based");
 traffic.Add(0, 0, 100, 95);
 Check(traffic.Scale(0, auto).Floor == 0, "real drop to idle restores zero immediately");

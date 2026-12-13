@@ -3,18 +3,24 @@ using System.Globalization;
 internal sealed class Readings
 {
     public const int Capacity = 120;
-    readonly double[] envelope = new double[2];
+    readonly DateTime[] timestamps = new DateTime[Capacity];
     readonly double[,] values = new double[4, Capacity];
     int next;
     public int Count { get; private set; }
-    public double this[int metric, int index] => values[metric, (next + Capacity - Count + index) % Capacity];
+    int Slot(int index) => (next + Capacity - Count + index) % Capacity;
+    public double this[int metric, int index] => values[metric, Slot(index)];
+    public DateTime TimeAt(int index) => timestamps[Slot(index)];
+
+    public int IndexAt(double fraction, int seconds)
+    {
+        if (fraction < 0 || fraction > 1) return -1;
+        int age = (int)Math.Round((1 - fraction) * (seconds - 1));
+        return age < Count ? Count - 1 - age : -1;
+    }
 
     public void Add(double down, double up, double cpu, double ram)
     {
-        // Attack immediately, then halve the influence of an old spike every four samples.
-        const double decay = 0.8408964152537145;
-        envelope[0] = double.MaxNumber(down, envelope[0] * decay);
-        envelope[1] = double.MaxNumber(up, envelope[1] * decay);
+        timestamps[next] = DateTime.Now;
         values[0, next] = down;
         values[1, next] = up;
         values[2, next] = cpu;
@@ -25,7 +31,6 @@ internal sealed class Readings
 
     public void ClearNetwork()
     {
-        Array.Clear(envelope);
         for (int m = 0; m < 2; m++)
             for (int j = 0; j < Count; j++) values[m, j] = double.NaN;
     }
@@ -39,9 +44,12 @@ internal sealed class Readings
     public Axis Scale(int metric, Options options)
     {
         double peak = double.NaN, low = double.PositiveInfinity;
+        bool shared = metric < 2 && options.ScaleMode == 1;
+        double otherPeak = 0;
         int valid = 0;
         for (int j = Math.Max(0, Count - options.Seconds); j < Count; j++)
         {
+            if (shared) otherPeak = double.MaxNumber(otherPeak, this[1 - metric, j]);
             double sample = this[metric, j];
             if (double.IsNaN(sample)) continue;
             peak = double.MaxNumber(peak, sample);
@@ -53,20 +61,21 @@ internal sealed class Readings
         if (options.ScaleMode == 2)
             return new(0, (metric == 0 ? options.DownMbps : options.UpMbps) * 125_000, peak);
 
-        // Fit sustained traffic to its visible band. Leave room for small changes
-        // without magnifying counter jitter into a full-height oscillation.
-        if (options.ScaleMode == 0 && valid >= 4 && peak >= 128 && low >= peak / 2)
+        // Zoom sustained traffic without magnifying counter jitter.
+        double floor = 0;
+        if (!shared && valid >= 4 && peak >= 128 && low >= peak / 2)
         {
             double padding = Math.Max((peak - low) * 0.1, peak * 0.05);
             double tick = Math.Pow(2, Math.Floor(Math.Log2(padding)));
-            return new(Math.Floor((low - padding) / tick) * tick,
-                Math.Ceiling((peak + padding) / tick) * tick, peak);
+            floor = Math.Floor((low - padding) / tick) * tick;
         }
-        double rate = options.ScaleMode == 1 ? Math.Max(envelope[0], envelope[1]) : envelope[metric];
-        // Stable steps with headroom, including low traffic on an otherwise idle adapter.
-        double target = Math.Max(128, rate * 1.1);
-        double step = Math.Pow(2, Math.Floor(Math.Log2(target)) - 2);
-        return new(0, Math.Ceiling(target / step) * step, peak);
+
+        // Reserve the upper fifth of the displayed span, not of the absolute rate.
+        // Round outwards so even a spike at the left edge stays below the gridline.
+        double highest = double.MaxNumber(peak, otherPeak);
+        double span = Math.Max(128, (highest - floor) / 0.8);
+        double step = Math.Pow(2, Math.Floor(Math.Log2(span)) - 4);
+        return new(floor, floor + Math.Ceiling(span / step) * step, peak);
     }
 
     public static long Delta(long current, long previous) => Math.Max(0, current - previous);

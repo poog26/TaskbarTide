@@ -11,6 +11,7 @@ A two-row Windows monitor for **download, upload, CPU and memory**. Each reading
 1. Save `TaskbarTide.exe` somewhere you want to keep it and run it. The Windows 11 x64 preview is self-contained and unsigned. Windows may show a SmartScreen prompt; compare the SHA-256 hash with the release notes or build from source.
 2. Drag the strip from above the taskbar onto an empty stretch of the taskbar. Drag up to float it again. Tide remembers the position.
 3. Click the strip for history and session totals. Click again or click the chart to close it. Right-click the strip or tray icon for **Settings**, placement options, resetting totals, Task Manager and Exit.
+4. Hover a graph to inspect all four readings at the same timestamp. The marker follows that sample as the graphs scroll. Move off the graph to return to live readings. Click the **Last … s** button to cycle through 30, 60 and 120 seconds and save that range.
 
 ![One minute of history with network peaks, CPU and physical memory usage](images/history.png)
 
@@ -27,7 +28,7 @@ Right-click → **Settings** to preview the strip before saving. You can also la
 
 ![Network settings with a live preview and separate manual limits](images/settings.png)
 
-**Automatic** gives each direction its own scale. For sustained traffic, the graph zooms in on the visible range and highlights the nonzero lower label. Bursty traffic uses a zero baseline, with a spike's influence halving every four samples. **Shared automatic** keeps both directions on the same zero-based scale to compare traffic volumes.
+**Automatic** gives each direction its own scale. For sustained traffic, the graph zooms in on the visible range and highlights the nonzero lower label. Bursty traffic uses a zero baseline. **Shared automatic** keeps both directions on the same zero-based scale. Both modes leave at least 20% of the chart above the largest visible reading. A spike stops affecting the scale when it leaves the displayed window.
 
 **Manual** sets separate ceilings in decimal Mbps, regardless of the display units. For a 100/20 Mbps connection, enter 100 for download and 20 for upload. Only the chart is capped; readings, peaks and totals still reflect the measured traffic.
 

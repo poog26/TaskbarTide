@@ -82,7 +82,25 @@ internal sealed class Widget : Surface
         };
         sampler.SelectAdapter(Chart.Settings.Adapter);
         details = new Surface(Chart, "Taskbar Tide history");
-        details.Click += (_, _) => details.Hide();
+        Point Logical(Point p) => new((int)Math.Round(p.X / ScaleFactor), (int)Math.Round(p.Y / ScaleFactor));
+        details.MouseMove += (_, e) =>
+        {
+            var point = Logical(e.Location);
+            details.Cursor = Plot.RangeButton.Contains(point) ? Cursors.Hand : Cursors.Default;
+            if (Chart.Inspect(point)) details.Invalidate();
+        };
+        details.MouseLeave += (_, _) =>
+        {
+            if (Chart.Inspect(Point.Empty)) details.Invalidate();
+        };
+        details.VisibleChanged += (_, _) => Chart.Inspect(Point.Empty);
+        details.MouseClick += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (!Plot.RangeButton.Contains(Logical(e.Location))) { details.Hide(); return; }
+            int seconds = Chart.Settings.Seconds switch { 30 => 60, 60 => 120, _ => 30 };
+            ApplySettings(Chart.Settings with { Seconds = seconds });
+        };
         docked = left || Registry.GetValue(Key, "Docked", 0) is 1;
         offset = left ? 12 : Registry.GetValue(Key, "Offset", -1) as int? ?? -1;
         menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
@@ -146,6 +164,7 @@ internal sealed class Widget : Surface
     void RefreshData()
     {
         sampler.Sample();
+        Chart.AdvanceInspection();
         var screen = Screen.PrimaryScreen!.Bounds;
         var foreground = GetForegroundWindow();
         bool full = Chart.Settings.HideFullscreen && GetWindowRect(foreground, out var r) && r.Left <= screen.Left && r.Top <= screen.Top &&
