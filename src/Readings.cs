@@ -30,24 +30,43 @@ internal sealed class Readings
             for (int j = 0; j < Count; j++) values[m, j] = double.NaN;
     }
 
-    public double Peak(int metric, int seconds)
+    public readonly record struct Axis(double Floor, double Ceiling, double Peak)
     {
-        double peak = double.NaN;
-        for (int j = Math.Max(0, Count - seconds); j < Count; j++)
-            peak = double.MaxNumber(peak, this[metric, j]);
-        return peak;
+        public bool Clipped => Peak > Ceiling;
+        public double Fraction(double sample) => Math.Clamp((sample - Floor) / (Ceiling - Floor), 0, 1);
     }
 
-    public double Ceiling(int metric, Options options)
+    public Axis Scale(int metric, Options options)
     {
-        if (metric >= 2) return 100;
+        double peak = double.NaN, low = double.PositiveInfinity;
+        int valid = 0;
+        for (int j = Math.Max(0, Count - options.Seconds); j < Count; j++)
+        {
+            double sample = this[metric, j];
+            if (double.IsNaN(sample)) continue;
+            peak = double.MaxNumber(peak, sample);
+            low = Math.Min(low, sample);
+            valid++;
+        }
+
+        if (metric >= 2) return new(0, 100, peak);
         if (options.ScaleMode == 2)
-            return (metric == 0 ? options.DownMbps : options.UpMbps) * 125_000;
+            return new(0, (metric == 0 ? options.DownMbps : options.UpMbps) * 125_000, peak);
+
+        // Fit sustained traffic to its visible band. Leave room for small changes
+        // without magnifying counter jitter into a full-height oscillation.
+        if (options.ScaleMode == 0 && valid >= 4 && peak >= 128 && low >= peak / 2)
+        {
+            double padding = Math.Max((peak - low) * 0.1, peak * 0.05);
+            double tick = Math.Pow(2, Math.Floor(Math.Log2(padding)));
+            return new(Math.Floor((low - padding) / tick) * tick,
+                Math.Ceiling((peak + padding) / tick) * tick, peak);
+        }
         double rate = options.ScaleMode == 1 ? Math.Max(envelope[0], envelope[1]) : envelope[metric];
         // Stable steps with headroom, including low traffic on an otherwise idle adapter.
         double target = Math.Max(128, rate * 1.1);
         double step = Math.Pow(2, Math.Floor(Math.Log2(target)) - 2);
-        return Math.Ceiling(target / step) * step;
+        return new(0, Math.Ceiling(target / step) * step, peak);
     }
 
     public static long Delta(long current, long previous) => Math.Max(0, current - previous);

@@ -97,9 +97,7 @@ internal sealed class Plot : IDisposable
             if (Settings.Graphs)
             {
                 var box = new RectangleF(x + tag, y + 3, network ? 33 : 30, 11);
-                double ceiling = data.Ceiling(metric, Settings);
-                bool clipped = data.Peak(metric, Settings.Seconds) > ceiling;
-                Graph(g, metric, box, start, end, ceiling, accent, rule, warning, clipped, false);
+                Graph(g, metric, box, start, end, data.Scale(metric, Settings), accent, rule, warning, false);
                 tag += box.Width + 6;
             }
             Text(g, brush, Format(metric, Current(metric, end)), label, ink, x + width, y, width - tag, true);
@@ -140,14 +138,13 @@ internal sealed class Plot : IDisposable
         {
             float top = 54 + metric * 81;
             double current = Current(metric, end);
-            double peak = data.Peak(metric, Settings.Seconds);
-            double ceiling = data.Ceiling(metric, Settings);
-            bool clipped = peak > ceiling;
+            var axis = data.Scale(metric, Settings);
+            bool clipped = axis.Clipped;
             Color accent = Accent(metric, card, ink);
             Rounded(g, brush, new RectangleF(13, top, 374, 76), 9, card, outline);
             Rounded(g, brush, new RectangleF(22, top + 11, 5, 11), 2, accent);
             Text(g, brush, Names[metric], label, ink, 33, top + 7);
-            Text(g, brush, "Peak " + Format(metric, peak), small, muted, 101, top + 9, 106);
+            Text(g, brush, "Peak " + Format(metric, axis.Peak), small, muted, 101, top + 9, 106);
             if (clipped)
             {
                 Rounded(g, brush, new RectangleF(213, top + 6, 50, 17), 5, Mix(card, warning, .14));
@@ -156,10 +153,10 @@ internal sealed class Plot : IDisposable
             Text(g, brush, Format(metric, current), reading, accent, 375, top + 4, clipped ? 103 : 165, true);
 
             var box = new RectangleF(23, top + 30, 276, 38);
-            Graph(g, metric, box, start, end, ceiling, accent, rule, warning, clipped, true);
-            Text(g, brush, Format(metric, ceiling), small, clipped ? warning : muted, 375, box.Top - 5, 68, true);
-            Text(g, brush, Format(metric, ceiling / 2), small, muted, 375, box.Top + box.Height / 2 - 5, 68, true);
-            Text(g, brush, Format(metric, 0), small, muted, 375, box.Bottom - 7, 68, true);
+            Graph(g, metric, box, start, end, axis, accent, rule, warning, true);
+            Text(g, brush, Format(metric, axis.Ceiling), small, clipped ? warning : muted, 375, box.Top - 5, 68, true);
+            Text(g, brush, Format(metric, (axis.Floor + axis.Ceiling) / 2), small, muted, 375, box.Top + box.Height / 2 - 5, 68, true);
+            Text(g, brush, Format(metric, axis.Floor), small, axis.Floor > 0 ? accent : muted, 375, box.Bottom - 7, 68, true);
         }
 
         Rounded(g, brush, new RectangleF(13, 379, 374, 44), 9, card, outline);
@@ -174,8 +171,8 @@ internal sealed class Plot : IDisposable
     double Current(int metric, int end) => end == 0 ? double.NaN : data[metric, end - 1];
     string Format(int metric, double value) => Readings.Format(metric, value, Settings.Bits);
 
-    void Graph(Graphics g, int metric, RectangleF box, int start, int end, double ceiling, Color accent,
-        Color rule, Color warning, bool clipped, bool grid)
+    void Graph(Graphics g, int metric, RectangleF box, int start, int end, Readings.Axis axis, Color accent,
+        Color rule, Color warning, bool grid)
     {
         using (var baseline = new Pen(rule))
         {
@@ -230,7 +227,7 @@ internal sealed class Plot : IDisposable
         {
             double sample = data[metric, i];
             if (double.IsNaN(sample)) { Finish(); continue; }
-            var point = new PointF(X(i), box.Bottom - box.Height * (float)Math.Clamp(sample / ceiling, 0, 1));
+            var point = new PointF(X(i), box.Bottom - box.Height * (float)axis.Fraction(sample));
             if (points == 0) first = point;
             else
             {
@@ -242,13 +239,13 @@ internal sealed class Plot : IDisposable
         }
         Finish();
 
-        if (!clipped) return;
+        if (!axis.Clipped) return;
         using var marker = new Pen(warning, 2);
         for (int i = start; i < end; i++)
         {
-            if (!(data[metric, i] > ceiling)) continue;
+            if (!(data[metric, i] > axis.Ceiling)) continue;
             int begin = i;
-            while (i + 1 < end && data[metric, i + 1] > ceiling) i++;
+            while (i + 1 < end && data[metric, i + 1] > axis.Ceiling) i++;
             g.DrawLine(marker, Math.Max(box.Left, X(begin) - 1.5f), box.Top,
                 Math.Min(box.Right, X(i) + 1.5f), box.Top);
         }

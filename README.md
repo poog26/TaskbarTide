@@ -27,7 +27,7 @@ Right-click → **Settings** to preview the strip before saving. You can also la
 
 ![Network settings with a live preview and separate manual limits](images/settings.png)
 
-**Automatic** gives each direction its own scale. It responds immediately to a burst, then halves the burst's influence every four samples. **Shared automatic** uses the same scale for both directions to compare traffic volumes.
+**Automatic** gives each direction its own scale. For sustained traffic, the graph zooms in on the visible range and highlights the nonzero lower label. Bursty traffic uses a zero baseline, with a spike's influence halving every four samples. **Shared automatic** keeps both directions on the same zero-based scale to compare traffic volumes.
 
 **Manual** sets separate ceilings in decimal Mbps, regardless of the display units. For a 100/20 Mbps connection, enter 100 for download and 20 for upload. Only the chart is capped; readings, peaks and totals still reflect the measured traffic.
 
