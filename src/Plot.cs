@@ -3,108 +3,330 @@ using System.Drawing.Text;
 
 internal sealed class Plot : IDisposable
 {
+    const int StripHeight = 36;
+    const int PanelWidth = 400;
+    const int PanelHeight = 436;
+    const int StripInset = 5;
+    const int ColumnGap = 6;
+
     static readonly string[] Names = ["Download", "Upload", "CPU", "Memory"];
-    static readonly string[] Short = ["↓", "↑", "CPU", "RAM"];
-    static readonly Color[] Colors = [Color.FromArgb(86, 227, 201), Color.FromArgb(101, 190, 255),
-        Color.FromArgb(191, 158, 255), Color.FromArgb(255, 186, 111)];
-    static readonly Color Muted = Color.FromArgb(156, 174, 195);
-    readonly Font small = new("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel);
+    static readonly string[] ShortNames = ["↓", "↑", "CPU", "RAM"];
+    static readonly Color[][] Palettes =
+    [
+        [Color.FromArgb(68, 223, 193), Color.FromArgb(103, 190, 255), Color.FromArgb(194, 156, 255), Color.FromArgb(255, 183, 113)],
+        [Color.FromArgb(62, 224, 239), Color.FromArgb(132, 163, 255), Color.FromArgb(109, 211, 172), Color.FromArgb(250, 153, 198)],
+        [Color.FromArgb(0, 217, 255), Color.FromArgb(255, 228, 72), Color.FromArgb(255, 132, 218), Color.FromArgb(113, 255, 116)]
+    ];
+    static readonly Color Dark = Color.FromArgb(18, 26, 38);
+    static readonly Color Light = Color.FromArgb(246, 248, 252);
+    static readonly Color Amber = Color.FromArgb(249, 153, 30);
+
+    readonly Font small = new("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel);
     readonly Font label = new("Segoe UI Semibold", 12, FontStyle.Regular, GraphicsUnit.Pixel);
-    readonly Font large = new("Segoe UI Semibold", 18, FontStyle.Regular, GraphicsUnit.Pixel);
-    readonly StringFormat right = new() { Alignment = StringAlignment.Far };
+    readonly Font reading = new("Segoe UI Semibold", 16, FontStyle.Regular, GraphicsUnit.Pixel);
+    readonly Font title = new("Segoe UI Semibold", 22, FontStyle.Regular, GraphicsUnit.Pixel);
+    readonly StringFormat near = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Near };
+    readonly StringFormat far = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far };
     readonly Sampler sampler;
     readonly Readings data;
+
+    public Options Settings { get; set; } = new();
+    public Color TaskbarColor { get; set; } = Dark;
+    public Color StripBackground => Settings.Theme switch { 1 => Dark, 2 => Light, _ => TaskbarColor };
+    int NetworkWidth => Settings.Graphs ? 146 : 109;
+    int SystemWidth => Settings.Graphs ? 112 : 68;
+    public int StripWidth => 2 * StripInset + (Settings.Layout switch
+    {
+        1 => NetworkWidth,
+        2 => SystemWidth,
+        _ => NetworkWidth + ColumnGap + SystemWidth
+    });
 
     public Plot(Sampler sampler)
     {
         this.sampler = sampler;
         data = sampler.History;
+        near.FormatFlags |= StringFormatFlags.NoWrap;
+        far.FormatFlags |= StringFormatFlags.NoWrap;
     }
 
     public void Draw(Graphics g, bool expanded, float scale)
     {
-        g.ScaleTransform(scale, scale);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        void Text(string text, Font font, Color color, float x, float y, bool end = false)
+        var state = g.Save();
+        try
         {
-            using var brush = new SolidBrush(color);
-            g.DrawString(text, font, brush, x, y, end ? right : null);
+            g.ScaleTransform(scale, scale);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            using var brush = new SolidBrush(Color.Empty);
+            int end = data.Count;
+            int start = Math.Max(0, end - Settings.Seconds);
+            if (expanded) DrawPanel(g, brush, start, end);
+            else DrawStrip(g, brush, start, end);
         }
-        if (expanded)
-        {
-            Text("Taskbar Tide", large, Color.White, 15, 11);
-            Text("LAST 60 S", small, Muted, 342, 17, true);
-        }
-        for (int m = 0; m < 4; m++)
-        {
-            var color = Colors[m];
-            double value = data[m, data.Count - 1];
-            string current = Readings.Format(m, value);
-            double peak = double.NaN;
-            for (int j = 0; j < data.Count; j++) peak = double.MaxNumber(peak, data[m, j]);
-            double ceiling = m >= 2 ? 100 : double.MaxNumber(1024, peak);
-            if (expanded)
-            {
-                int top = 49 + m * 74;
-                Text(Names[m], label, color, 16, top);
-                Text(m == 3 && !double.IsNaN(value) ? $"{sampler.UsedGiB:0.0} / {sampler.TotalGiB:0.0} GiB" :
-                    "Peak  " + Readings.Format(m, peak), small, Muted, 111, top + 1);
-                Text(current, large, Color.White, 343, top - 5, true);
-                Graph(g, m, new RectangleF(18, top + 23, 324, 34), ceiling);
-            }
-            else
-            {
-                int y = 1 + m % 2 * 18;
-                int x = m < 2 ? 4 : 126;
-                Text(Short[m], m < 2 ? label : small, color, x, y);
-                Graph(g, m, new RectangleF(x + (m < 2 ? 18 : 32), y + 3, 34, 11), ceiling);
-                Text(current, label, Color.White, m < 2 ? 122 : 235, y, true);
-            }
-        }
-        if (expanded) Text("Drag the strip to move    /    Right-click for options", small, Muted, 16, 348);
+        finally { g.Restore(state); }
     }
 
-    void Graph(Graphics g, int metric, RectangleF box, double ceiling)
+    void DrawStrip(Graphics g, SolidBrush brush, int start, int end)
     {
-        using var line = new Pen(Colors[metric], 1.4f) { LineJoin = LineJoin.Round };
-        using var fill = new LinearGradientBrush(box, Color.FromArgb(95, line.Color), Color.FromArgb(12, line.Color), 90f);
-        using var baseline = new Pen(Color.FromArgb(53, 68, 84));
-        g.DrawLine(baseline, box.Left, box.Bottom, box.Right, box.Bottom);
-        using var path = new GraphicsPath();
-        float step = box.Width / (Readings.Capacity - 1);
-        PointF? last = null;
-        float start = 0;
+        Color background = StripBackground;
+        Color ink = Ink(background);
+        Color rule = Mix(background, ink, .19);
+        Color warning = Contrast(Amber, background, ink);
+        brush.Color = background;
+        g.FillRectangle(brush, 0, 0, StripWidth, StripHeight);
+
+        int first = Settings.Layout == 2 ? 2 : 0;
+        int last = Settings.Layout == 1 ? 2 : 4;
+        if (Settings.Layout == 0)
+        {
+            using var divider = new Pen(rule);
+            float dividerX = StripInset + NetworkWidth + ColumnGap / 2f;
+            g.DrawLine(divider, dividerX, 5, dividerX, 31);
+        }
+
+        for (int metric = first; metric < last; metric++)
+        {
+            bool network = metric < 2;
+            float x = StripInset + (!network && first == 0 ? NetworkWidth + ColumnGap : 0);
+            float y = 1 + 18 * (metric % 2);
+            float width = network ? NetworkWidth : SystemWidth;
+            float tag = network ? 16 : 29;
+            Color accent = Accent(metric, background, ink);
+            Text(g, brush, ShortNames[metric], label, accent, x, y);
+            if (Settings.Graphs)
+            {
+                var box = new RectangleF(x + tag, y + 3, network ? 33 : 30, 11);
+                double ceiling = data.Ceiling(metric, Settings);
+                bool clipped = data.Peak(metric, Settings.Seconds) > ceiling;
+                Graph(g, metric, box, start, end, ceiling, accent, rule, warning, clipped, false);
+                tag += box.Width + 6;
+            }
+            Text(g, brush, Format(metric, Current(metric, end)), label, ink, x + width, y, width - tag, true);
+        }
+    }
+
+    void DrawPanel(Graphics g, SolidBrush brush, int start, int end)
+    {
+        bool light = Ink(StripBackground) == Color.Black;
+        Color background = light ? Light : Dark;
+        Color card = light ? Color.White : Color.FromArgb(25, 36, 52);
+        Color ink = Ink(card);
+        Color muted = Contrast(Mix(card, ink, .56), card, ink);
+        Color rule = Mix(card, ink, .15);
+        Color warning = Contrast(Amber, card, ink);
+        Color brand = Accent(0, background, ink);
+
+        brush.Color = background;
+        g.FillRectangle(brush, 0, 0, PanelWidth, PanelHeight);
+        using var outline = new Pen(rule);
+        g.DrawRectangle(outline, 0.5f, 0.5f, PanelWidth - 1, PanelHeight - 1);
+
+        Rounded(g, brush, new RectangleF(14, 14, 32, 32), 8, Mix(background, brand, .20));
+        using (var wave = new Pen(brand, 1.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawLine(wave, 20, 32, 25, 32);
+            g.DrawLine(wave, 25, 32, 28, 24);
+            g.DrawLine(wave, 28, 24, 33, 36);
+            g.DrawLine(wave, 33, 36, 36, 29);
+            g.DrawLine(wave, 36, 29, 40, 29);
+        }
+        Text(g, brush, "Taskbar Tide", title, ink, 55, 8);
+        Text(g, brush, "LIVE PERFORMANCE", small, muted, 56, 37);
+        Rounded(g, brush, new RectangleF(298, 18, 88, 25), 12, card, outline);
+        Text(g, brush, $"Last {Settings.Seconds} s", label, ink, 311, 22);
+
+        for (int metric = 0; metric < Names.Length; metric++)
+        {
+            float top = 54 + metric * 81;
+            double current = Current(metric, end);
+            double peak = data.Peak(metric, Settings.Seconds);
+            double ceiling = data.Ceiling(metric, Settings);
+            bool clipped = peak > ceiling;
+            Color accent = Accent(metric, card, ink);
+            Rounded(g, brush, new RectangleF(13, top, 374, 76), 9, card, outline);
+            Rounded(g, brush, new RectangleF(22, top + 11, 5, 11), 2, accent);
+            Text(g, brush, Names[metric], label, ink, 33, top + 7);
+            Text(g, brush, "Peak " + Format(metric, peak), small, muted, 101, top + 9, 106);
+            if (clipped)
+            {
+                Rounded(g, brush, new RectangleF(213, top + 6, 50, 17), 5, Mix(card, warning, .14));
+                Text(g, brush, "CLIPPED", small, warning, 219, top + 7);
+            }
+            Text(g, brush, Format(metric, current), reading, accent, 375, top + 4, clipped ? 103 : 165, true);
+
+            var box = new RectangleF(23, top + 30, 276, 38);
+            Graph(g, metric, box, start, end, ceiling, accent, rule, warning, clipped, true);
+            Text(g, brush, Format(metric, ceiling), small, clipped ? warning : muted, 375, box.Top - 5, 68, true);
+            Text(g, brush, Format(metric, ceiling / 2), small, muted, 375, box.Top + box.Height / 2 - 5, 68, true);
+            Text(g, brush, Format(metric, 0), small, muted, 375, box.Bottom - 7, 68, true);
+        }
+
+        Rounded(g, brush, new RectangleF(13, 379, 374, 44), 9, card, outline);
+        Text(g, brush, "SESSION TRANSFERS", small, muted, 24, 383);
+        Text(g, brush, "↓ Downloaded", label, Accent(0, card, ink), 24, 398);
+        Text(g, brush, Readings.Amount(sampler.Downloaded), label, ink, 195, 398, 89, true);
+        g.DrawLine(outline, 204, 398, 204, 416);
+        Text(g, brush, "↑ Uploaded", label, Accent(1, card, ink), 214, 398);
+        Text(g, brush, Readings.Amount(sampler.Uploaded), label, ink, 375, 398, 90, true);
+    }
+
+    double Current(int metric, int end) => end == 0 ? double.NaN : data[metric, end - 1];
+    string Format(int metric, double value) => Readings.Format(metric, value, Settings.Bits);
+
+    void Graph(Graphics g, int metric, RectangleF box, int start, int end, double ceiling, Color accent,
+        Color rule, Color warning, bool clipped, bool grid)
+    {
+        using (var baseline = new Pen(rule))
+        {
+            g.DrawLine(baseline, box.Left, box.Bottom, box.Right, box.Bottom);
+            if (grid)
+            {
+                g.DrawLine(baseline, box.Left, box.Top, box.Right, box.Top);
+                float middle = box.Top + box.Height / 2;
+                g.DrawLine(baseline, box.Left, middle, box.Right, middle);
+                for (int i = 0; i <= 4; i++)
+                {
+                    float x = box.Left + box.Width * i / 4;
+                    g.DrawLine(baseline, x, box.Top, x, box.Bottom);
+                }
+            }
+        }
+        if (start == end) return;
+
+        using var line = new Pen(accent, grid ? 1.5f : 1.15f) { LineJoin = LineJoin.Round };
+        using var fill = Settings.Filled
+            ? new LinearGradientBrush(box, Color.FromArgb(96, accent), Color.FromArgb(13, accent), 90f)
+            : null;
+        using var trace = new GraphicsPath();
+        using var area = Settings.Filled ? new GraphicsPath() : null;
+        float step = box.Width / (Settings.Seconds - 1);
+        float X(int index) => box.Right - (end - 1 - index) * step;
+        PointF first = default, previous = default;
+        int points = 0;
+
         void Finish()
         {
-            if (last is not PointF p) return;
-            if (path.PointCount > 0)
+            if (points == 0) return;
+            if (points == 1)
+                g.DrawLine(line, Math.Max(box.Left, previous.X - 1), previous.Y, Math.Min(box.Right, previous.X + 1), previous.Y);
+            else
             {
-                g.DrawPath(line, path);
-                path.AddLine(p.X, box.Bottom, start, box.Bottom);
-                g.FillPath(fill, path);
-                path.Reset();
+                if (area != null)
+                {
+                    area.AddLine(previous.X, previous.Y, previous.X, box.Bottom);
+                    area.AddLine(previous.X, box.Bottom, first.X, box.Bottom);
+                    area.CloseFigure();
+                    g.FillPath(fill!, area);
+                    area.Reset();
+                }
+                g.DrawPath(line, trace);
+                trace.Reset();
             }
-            else g.DrawLine(line, p.X - 1, p.Y, p.X, p.Y);
-            last = null;
+            points = 0;
         }
-        for (int j = 0; j < data.Count; j++)
+
+        for (int i = start; i < end; i++)
         {
-            double sample = data[metric, j];
+            double sample = data[metric, i];
             if (double.IsNaN(sample)) { Finish(); continue; }
-            var point = new PointF(box.Right - (data.Count - 1 - j) * step, box.Bottom - (float)(box.Height * sample / ceiling));
-            if (last is PointF previous) path.AddLine(previous, point);
-            else start = point.X;
-            last = point;
+            var point = new PointF(X(i), box.Bottom - box.Height * (float)Math.Clamp(sample / ceiling, 0, 1));
+            if (points == 0) first = point;
+            else
+            {
+                trace.AddLine(previous, point);
+                area?.AddLine(previous, point);
+            }
+            previous = point;
+            points++;
         }
         Finish();
+
+        if (!clipped) return;
+        using var marker = new Pen(warning, 2);
+        for (int i = start; i < end; i++)
+        {
+            if (!(data[metric, i] > ceiling)) continue;
+            int begin = i;
+            while (i + 1 < end && data[metric, i + 1] > ceiling) i++;
+            g.DrawLine(marker, Math.Max(box.Left, X(begin) - 1.5f), box.Top,
+                Math.Min(box.Right, X(i) + 1.5f), box.Top);
+        }
     }
+
+    void Text(Graphics g, SolidBrush brush, string text, Font font, Color color, float x, float y,
+        float width = 0, bool right = false)
+    {
+        brush.Color = color;
+        var format = right ? far : near;
+        if (width > 0)
+        {
+            float natural = g.MeasureString(text, font, PointF.Empty, near).Width;
+            if (natural > width)
+            {
+                var state = g.Save();
+                g.TranslateTransform(x, y);
+                g.ScaleTransform(width / natural, 1);
+                g.DrawString(text, font, brush, PointF.Empty, format);
+                g.Restore(state);
+                return;
+            }
+        }
+        g.DrawString(text, font, brush, x, y, format);
+    }
+
+    static void Rounded(Graphics g, SolidBrush brush, RectangleF box, float radius, Color color, Pen? outline = null)
+    {
+        float d = radius * 2;
+        using var path = new GraphicsPath();
+        path.AddArc(box.Left, box.Top, d, d, 180, 90);
+        path.AddArc(box.Right - d, box.Top, d, d, 270, 90);
+        path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
+        path.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        brush.Color = color;
+        g.FillPath(brush, path);
+        if (outline != null) g.DrawPath(outline, path);
+    }
+
+    Color Accent(int metric, Color background, Color ink) => Contrast(Palettes[Settings.Palette][metric], background, ink);
+
+    static double Luminance(Color color)
+    {
+        static double Channel(byte value)
+        {
+            double c = value / 255d;
+            return c <= .04045 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
+        }
+        return .2126 * Channel(color.R) + .7152 * Channel(color.G) + .0722 * Channel(color.B);
+    }
+
+    static Color Ink(Color background) => Luminance(background) > .179 ? Color.Black : Color.White;
+
+    static Color Contrast(Color color, Color background, Color ink)
+    {
+        double baseLight = Luminance(background) + .05;
+        for (int step = 0; step < 8; step++)
+        {
+            double light = Luminance(color) + .05;
+            if (Math.Max(light, baseLight) >= 4.5 * Math.Min(light, baseLight)) return color;
+            color = Mix(color, ink, .23);
+        }
+        return ink;
+    }
+
+    static Color Mix(Color a, Color b, double fraction) => Color.FromArgb(
+        (int)Math.Round(a.R + (b.R - a.R) * fraction),
+        (int)Math.Round(a.G + (b.G - a.G) * fraction),
+        (int)Math.Round(a.B + (b.B - a.B) * fraction));
 
     public void Dispose()
     {
         small.Dispose();
         label.Dispose();
-        large.Dispose();
-        right.Dispose();
+        reading.Dispose();
+        title.Dispose();
+        near.Dispose();
+        far.Dispose();
     }
 }

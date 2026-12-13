@@ -4,5 +4,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../src/Readings.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../src/Readings.cs" />
+    <Compile Include="../src/Options.cs" />
+  </ItemGroup>
 </Project>

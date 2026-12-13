@@ -25,6 +25,22 @@ internal sealed class Sampler
     public double UsedGiB { get; private set; }
     public double TotalGiB { get; private set; }
 
+    readonly HashSet<string> seen = new();
+    public double Downloaded { get; private set; }
+    public double Uploaded { get; private set; }
+    public string Adapter { get; private set; } = "";
+
+    public void SelectAdapter(string id)
+    {
+        if (id == Adapter) return;
+        Adapter = id;
+        previous.Clear();
+        History.ClearNetwork();
+        ResetTotals();
+    }
+
+    public void ResetTotals() => Downloaded = Uploaded = 0;
+
     public void Sample()
     {
         long now = Stopwatch.GetTimestamp();
@@ -45,20 +61,21 @@ internal sealed class Sampler
 
         double down = 0, up = 0;
         bool ready = false;
-        HashSet<string> seen = new();
+        seen.Clear();
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus != OperationalStatus.Up ||
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (Adapter.Length > 0 ? nic.Id != Adapter :
                     nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
                 var stats = nic.GetIPStatistics();
                 long received = stats.BytesReceived, sent = stats.BytesSent;
                 seen.Add(nic.Id);
                 if (previous.TryGetValue(nic.Id, out var last))
                 {
-                    down += Readings.Rate(received, last.Down, elapsed);
-                    up += Readings.Rate(sent, last.Up, elapsed);
+                    down += Readings.Delta(received, last.Down);
+                    up += Readings.Delta(sent, last.Up);
                     ready = true;
                 }
                 previous[nic.Id] = (received, sent);
@@ -73,6 +90,12 @@ internal sealed class Sampler
             previous.Clear();
             ready = false;
         }
-        History.Add(ready ? down : double.NaN, ready ? up : double.NaN, cpu, ram);
+        if (ready)
+        {
+            Downloaded += down;
+            Uploaded += up;
+        }
+        History.Add(ready ? Readings.Rate(down, elapsed) : double.NaN,
+            ready ? Readings.Rate(up, elapsed) : double.NaN, cpu, ram);
     }
 }

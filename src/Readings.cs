@@ -2,7 +2,8 @@ using System.Globalization;
 
 internal sealed class Readings
 {
-    public const int Capacity = 60;
+    public const int Capacity = 120;
+    readonly double[] envelope = new double[2];
     readonly double[,] values = new double[4, Capacity];
     int next;
     public int Count { get; private set; }
@@ -10,6 +11,10 @@ internal sealed class Readings
 
     public void Add(double down, double up, double cpu, double ram)
     {
+        // Attack immediately, then halve the influence of an old spike every four samples.
+        const double decay = 0.8408964152537145;
+        envelope[0] = double.MaxNumber(down, envelope[0] * decay);
+        envelope[1] = double.MaxNumber(up, envelope[1] * decay);
         values[0, next] = down;
         values[1, next] = up;
         values[2, next] = cpu;
@@ -18,25 +23,58 @@ internal sealed class Readings
         Count = Math.Min(Count + 1, Capacity);
     }
 
-    public static double Rate(long current, long previous, double seconds) =>
-        Math.Max(0, current - previous) / seconds;
+    public void ClearNetwork()
+    {
+        Array.Clear(envelope);
+        for (int m = 0; m < 2; m++)
+            for (int j = 0; j < Count; j++) values[m, j] = double.NaN;
+    }
+
+    public double Peak(int metric, int seconds)
+    {
+        double peak = double.NaN;
+        for (int j = Math.Max(0, Count - seconds); j < Count; j++)
+            peak = double.MaxNumber(peak, this[metric, j]);
+        return peak;
+    }
+
+    public double Ceiling(int metric, Options options)
+    {
+        if (metric >= 2) return 100;
+        if (options.ScaleMode == 2)
+            return (metric == 0 ? options.DownMbps : options.UpMbps) * 125_000;
+        double rate = options.ScaleMode == 1 ? Math.Max(envelope[0], envelope[1]) : envelope[metric];
+        // Stable steps with headroom, including low traffic on an otherwise idle adapter.
+        double target = Math.Max(128, rate * 1.1);
+        double step = Math.Pow(2, Math.Floor(Math.Log2(target)) - 2);
+        return Math.Ceiling(target / step) * step;
+    }
+
+    public static long Delta(long current, long previous) => Math.Max(0, current - previous);
+
+    public static double Rate(double bytes, double seconds) => bytes / seconds;
 
     // GetSystemTimes counts idle ticks as part of kernel time.
     public static double Busy(ulong idle, ulong kernel, ulong user) =>
         Math.Clamp(100 - 100d * idle / (kernel + user), 0, 100);
 
     static readonly string[] Units = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
-    public static string Speed(double value)
+    static readonly string[] BitUnits = ["bps", "kbps", "Mbps", "Gbps", "Tbps"];
+    static readonly string[] AmountUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    public static string Speed(double value) => Quantity(value, Units, 1024);
+    public static string Amount(double bytes) => Quantity(bytes, AmountUnits, 1024);
+
+    static string Quantity(double value, string[] units, int radix)
     {
         int unit = 0;
-        while (value >= 1023.5 && unit < Units.Length - 1)
+        while (value >= radix - 0.5 && unit < units.Length - 1)
         {
-            value /= 1024;
+            value /= radix;
             unit++;
         }
-        return value.ToString(unit == 0 || value >= 10 ? "0" : "0.0", CultureInfo.InvariantCulture) + " " + Units[unit];
+        return value.ToString(unit == 0 || value >= 10 ? "0" : "0.0", CultureInfo.InvariantCulture) + " " + units[unit];
     }
 
-    public static string Format(int metric, double value) => double.IsNaN(value) ? "—" :
-        metric < 2 ? Speed(value) : $"{value:0}%";
+    public static string Format(int metric, double value, bool bits = false) => double.IsNaN(value) ? "—" :
+        metric >= 2 ? $"{value:0}%" : bits ? Quantity(value * 8, BitUnits, 1000) : Speed(value);
 }

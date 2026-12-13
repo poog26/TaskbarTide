@@ -10,9 +10,26 @@ A two-row Windows monitor for **download, upload, CPU and memory**. Each reading
 
 1. Save `TaskbarTide.exe` somewhere you want to keep it and run it. The Windows 11 x64 preview is self-contained and unsigned. Windows may show a SmartScreen prompt; compare the SHA-256 hash with the release notes or build from source.
 2. Drag the strip from above the taskbar onto an empty stretch of the taskbar. Drag up to float it again. Tide remembers the position.
-3. Click the strip for the last minute of activity. Click again or click the chart to close it. Right-click the strip or tray icon for placement options, Task Manager and Exit.
+3. Click the strip for history and session totals. Click again or click the chart to close it. Right-click the strip or tray icon for **Settings**, placement options, resetting totals, Task Manager and Exit.
 
 ![One minute of history with network peaks, CPU and physical memory usage](images/history.png)
+
+## Settings
+
+Right-click → **Settings** to preview the strip before saving. You can also launch a stopped copy with `--settings`.
+
+- **Appearance:** show everything, network only or system only. Choose the palette, line or filled graphs, or turn strip graphs off. The default background samples a small patch of the adjacent taskbar every five seconds. It matches the local color, not the Windows blur effect. Use light or dark mode for a fixed background.
+- **Network:** choose one adapter or the combined traffic of all active non-loopback, non-tunnel interfaces. Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
+- **History:** choose 30, 60 or 120 seconds. Session totals cover the time since launch, adapter change or the last reset, not just the visible graph.
+- **Behavior:** lock dragging, hide the strip over full-screen apps or start at sign-in. Startup is off by default.
+
+### Choosing a network scale
+
+![Network settings with a live preview and separate manual limits](images/settings.png)
+
+**Automatic** gives each direction its own scale. It responds immediately to a burst, then halves the burst's influence every four samples. **Shared automatic** uses the same scale for both directions to compare traffic volumes.
+
+**Manual** sets separate ceilings in decimal Mbps, regardless of the display units. For a 100/20 Mbps connection, enter 100 for download and 20 for upload. Only the chart is capped; readings, peaks and totals still reflect the measured traffic.
 
 ## How it fits
 
@@ -20,11 +37,11 @@ Tide is an independent overlay, not an Explorer extension. **It does not reserve
 
 ## What the numbers mean
 
-- Network rates use binary bytes per second, measured across active interfaces except loopback and tunnel types. Virtual adapters can count traffic twice. This isn't an ISP usage meter. Each network graph scales independently.
+- Virtual adapters can count traffic twice. Select your physical adapter to avoid double counting. This isn't an ISP usage meter.
 - CPU is non-idle time. Memory is physical RAM in use. Both graphs run from 0 to 100%.
-- Tide keeps the most recent 60 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
+- Tide keeps the most recent 120 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
 
-To remove Tide, exit from the tray and delete the executable. Its placement preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`. It doesn't register itself to start at sign-in.
+To remove Tide, disable start at sign-in if enabled, exit from the tray and delete the executable. Preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`. The optional startup entry is `TaskbarTide` in the current user's `Software\Microsoft\Windows\CurrentVersion\Run` key.
 
 ## Build and contribute
 

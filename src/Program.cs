@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using System.Text.Json;
 
 internal static class Program
 {
@@ -10,7 +11,9 @@ internal static class Program
         using var mutex = new Mutex(true, @"Local\TaskbarTide", out bool first);
         if (!first) return;
         ApplicationConfiguration.Initialize();
-        Application.Run(new Widget(args.Contains("--left")));
+        var widget = new Widget(args.Contains("--left"));
+        if (args.Contains("--settings")) widget.Shown += (_, _) => widget.OpenSettings();
+        Application.Run(widget);
     }
 }
 
@@ -55,6 +58,9 @@ internal sealed class Widget : Surface
     struct BoundsRect { public int Left, Top, Right, Bottom; }
 
     const string Key = @"HKEY_CURRENT_USER\Software\TaskbarTide";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    SettingsForm? settings;
+    long nextColorCheck;
     readonly Sampler sampler;
     readonly Surface details;
     readonly NotifyIcon tray;
@@ -69,11 +75,20 @@ internal sealed class Widget : Surface
     Widget(Sampler source, bool left) : base(new Plot(source), "Taskbar Tide")
     {
         sampler = source;
+        using var run = Registry.CurrentUser.OpenSubKey(RunKey);
+        Chart.Settings = Options.Parse(Registry.GetValue(Key, "Settings", null) as string ?? "{}") with
+        {
+            Startup = run?.GetValue("TaskbarTide") is string
+        };
+        sampler.SelectAdapter(Chart.Settings.Adapter);
         details = new Surface(Chart, "Taskbar Tide history");
         details.Click += (_, _) => details.Hide();
         docked = left || Registry.GetValue(Key, "Docked", 0) is 1;
         offset = left ? 12 : Registry.GetValue(Key, "Offset", -1) as int? ?? -1;
+        menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
         menu.Items.Add("Show / hide history", null, (_, _) => ToggleHistory());
+        menu.Items.Add("Reset session totals", null, (_, _) => { sampler.ResetTotals(); details.Invalidate(); });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Move above taskbar", null, (_, _) => MoveTo(-1, false));
         menu.Items.Add("Dock at left edge", null, (_, _) => MoveTo(12, true));
         menu.Items.Add("Open Task Manager", null, (_, _) => Process.Start("taskmgr.exe"));
@@ -88,6 +103,40 @@ internal sealed class Widget : Surface
         timer.Start();
     }
 
+    public void OpenSettings()
+    {
+        if (settings is { IsDisposed: false }) { settings.WindowState = FormWindowState.Normal; settings.Activate(); return; }
+        details.Hide();
+        settings = new SettingsForm(Chart.Settings, sampler, Chart.TaskbarColor, ApplySettings);
+        settings.Show();
+    }
+
+    bool ApplySettings(Options value)
+    {
+        try
+        {
+            if (value.Startup != Chart.Settings.Startup)
+            {
+                using var run = Registry.CurrentUser.CreateSubKey(RunKey);
+                if (value.Startup) run.SetValue("TaskbarTide", $"\"{Application.ExecutablePath}\"");
+                else run.DeleteValue("TaskbarTide", false);
+            }
+            Registry.SetValue(Key, "Settings", JsonSerializer.Serialize(value));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            MessageBox.Show(settings, error.Message, "Could not save Taskbar Tide settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+        sampler.SelectAdapter(value.Adapter);
+        Chart.Settings = value;
+        nextColorCheck = 0;
+        PositionWidget();
+        Invalidate();
+        details.Invalidate();
+        return true;
+    }
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
@@ -99,7 +148,7 @@ internal sealed class Widget : Surface
         sampler.Sample();
         var screen = Screen.PrimaryScreen!.Bounds;
         var foreground = GetForegroundWindow();
-        bool full = GetWindowRect(foreground, out var r) && r.Left <= screen.Left && r.Top <= screen.Top &&
+        bool full = Chart.Settings.HideFullscreen && GetWindowRect(foreground, out var r) && r.Left <= screen.Left && r.Top <= screen.Top &&
             r.Right >= screen.Right && r.Bottom >= screen.Bottom && !IsDesktop(foreground);
         if (hidden != full)
         {
@@ -128,10 +177,16 @@ internal sealed class Widget : Surface
         var screen = Screen.PrimaryScreen!;
         var work = screen.WorkingArea;
         int bar = screen.Bounds.Bottom - work.Bottom;
-        int width = Px(240), height = Px(36);
+        int width = Px(Chart.StripWidth), height = Px(36);
         int x = offset < 0 ? work.Right - width - Px(12) : work.Left + Px(offset);
         int y = docked && bar >= height ? work.Bottom + (bar - height) / 2 : work.Bottom - height - Px(8);
         Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), y, width, height);
+        if (Chart.Settings.Theme == 0 && Environment.TickCount64 >= nextColorCheck)
+        {
+            Chart.TaskbarColor = TaskbarColor.Sample(Bounds, Chart.TaskbarColor);
+            nextColorCheck = Environment.TickCount64 + 5000;
+        }
+        BackColor = Chart.StripBackground;
         if (details.Visible) PositionHistory();
         else if (!menu.Visible) SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13); // Above Explorer, no activation.
     }
@@ -139,7 +194,7 @@ internal sealed class Widget : Surface
     void PositionHistory()
     {
         var work = Screen.PrimaryScreen!.WorkingArea;
-        int width = Px(360), height = Px(378);
+        int width = Px(400), height = Px(436);
         details.Bounds = new Rectangle(Math.Clamp(Left, work.Left, work.Right - width), Top - height - Px(8), width, height);
     }
 
@@ -155,6 +210,7 @@ internal sealed class Widget : Surface
     {
         offset = x;
         docked = dock;
+        nextColorCheck = 0;
         PositionWidget();
         Registry.SetValue(Key, "Offset", offset);
         Registry.SetValue(Key, "Docked", docked ? 1 : 0);
@@ -173,7 +229,7 @@ internal sealed class Widget : Surface
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (anchor is not Point start) return;
+        if (Chart.Settings.Locked || anchor is not Point start) return;
         var delta = PointToScreen(e.Location) - new Size(start);
         if (!dragging && Math.Abs(delta.X) + Math.Abs(delta.Y) < Px(4)) return;
         dragging = true;
@@ -200,6 +256,7 @@ internal sealed class Widget : Surface
         if (disposing)
         {
             timer.Dispose();
+            settings?.Dispose();
             tray.Dispose();
             details.Dispose();
             menu.Dispose();
