@@ -1,0 +1,78 @@
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+
+internal sealed class Sampler
+{
+    [DllImport("kernel32.dll")]
+    static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Memory
+    {
+        public uint Length, Load;
+        public ulong Physical, Available, PageFile, FreePageFile, Virtual, FreeVirtual, Extended;
+    }
+
+    [DllImport("kernel32.dll")]
+    static extern bool GlobalMemoryStatusEx(ref Memory status);
+
+    readonly Dictionary<string, (long Down, long Up)> previous = new();
+    long timestamp;
+    ulong idle, kernel, user;
+    bool haveCpu;
+    public Readings History { get; } = new();
+    public double UsedGiB { get; private set; }
+    public double TotalGiB { get; private set; }
+
+    public void Sample()
+    {
+        long now = Stopwatch.GetTimestamp();
+        double elapsed = Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds;
+        timestamp = now;
+        double cpu = double.NaN, ram = double.NaN;
+        bool valid = GetSystemTimes(out var i, out var k, out var u);
+        if (valid && haveCpu) cpu = Readings.Busy(i - idle, k - kernel, u - user);
+        (idle, kernel, user, haveCpu) = (i, k, u, valid);
+
+        var memory = new Memory { Length = (uint)Marshal.SizeOf<Memory>() };
+        if (GlobalMemoryStatusEx(ref memory))
+        {
+            TotalGiB = memory.Physical / 1073741824d;
+            UsedGiB = (memory.Physical - memory.Available) / 1073741824d;
+            ram = 100 * UsedGiB / TotalGiB;
+        }
+
+        double down = 0, up = 0;
+        bool ready = false;
+        HashSet<string> seen = new();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                var stats = nic.GetIPStatistics();
+                long received = stats.BytesReceived, sent = stats.BytesSent;
+                seen.Add(nic.Id);
+                if (previous.TryGetValue(nic.Id, out var last))
+                {
+                    down += Readings.Rate(received, last.Down, elapsed);
+                    up += Readings.Rate(sent, last.Up, elapsed);
+                    ready = true;
+                }
+                previous[nic.Id] = (received, sent);
+            }
+            if (previous.Count != seen.Count)
+                foreach (var id in previous.Keys)
+                    if (!seen.Contains(id)) previous.Remove(id);
+        }
+        catch (NetworkInformationException)
+        {
+            // An interface can disappear between enumeration and reading its counters.
+            previous.Clear();
+            ready = false;
+        }
+        History.Add(ready ? down : double.NaN, ready ? up : double.NaN, cpu, ram);
+    }
+}
