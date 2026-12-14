@@ -22,6 +22,7 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox palette = Choices("Tide", "Ocean", "High contrast");
     private readonly CheckBox graphs = Check("Show &graphs");
     private readonly CheckBox filled = Check("&Fill area beneath graph lines");
+    private readonly CheckBox gpu = Check("GPU compute and VRAM (NVIDIA)");
     private readonly CheckBox disks = Check("Disk active time");
     private readonly TextBox drives = new() { PlaceholderText = "Auto-detect up to four drives (e.g. C, S, X)" };
     private readonly CheckBox usage = Check("Local quota files   ·   Codex, Claude and Gemini (5h / weekly)");
@@ -189,7 +190,7 @@ internal sealed class SettingsForm : Form
 
         foreach (var combo in new[] { theme, layout, palette, adapter, units, history, scaleMode })
             combo.SelectedIndexChanged += (_, _) => RefreshPreview();
-        foreach (var check in new[] { graphs, filled, disks, usage, compact, nonzeroBaseline, locked, hideFullscreen, startup })
+        foreach (var check in new[] { graphs, filled, gpu, disks, usage, compact, nonzeroBaseline, locked, hideFullscreen, startup })
             check.CheckedChanged += (_, _) => RefreshPreview();
         drives.TextChanged += (_, _) => RefreshPreview();
         down.TextChanged += (_, _) => RefreshPreview();
@@ -208,6 +209,7 @@ internal sealed class SettingsForm : Form
         AddField(form, "Graph &palette", palette);
         AddWide(form, graphs);
         AddWide(form, filled);
+        AddWide(form, gpu);
         AddWide(form, disks);
         AddField(form, "Drive letters", drives);
         AddWide(form, usage);
@@ -264,6 +266,7 @@ internal sealed class SettingsForm : Form
         palette.SelectedIndex = options.Palette;
         graphs.Checked = options.Graphs;
         filled.Checked = options.Filled;
+        gpu.Checked = options.ShowGpu;
         disks.Checked = options.ShowDisks;
         drives.Text = options.DriveLetters;
         usage.Checked = options.ShowUsage;
@@ -295,6 +298,7 @@ internal sealed class SettingsForm : Form
         Palette = palette.SelectedIndex,
         Graphs = graphs.Checked,
         Filled = filled.Checked,
+        ShowGpu = gpu.Checked,
         ShowDisks = disks.Checked,
         DriveLetters = Options.NormalizeDrives(drives.Text),
         ShowUsage = usage.Checked,

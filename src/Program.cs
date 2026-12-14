@@ -147,6 +147,7 @@ internal sealed class Widget : Surface
             return false;
         }
         sampler.SelectAdapter(value.Adapter);
+        if (!value.ShowGpu) sampler.Gpu.Dispose();
         if (!value.ShowDisks && Chart.Settings.ShowDisks) sampler.Disks.Dispose();
         Chart.Settings = value;
         nextColorCheck = 0;
@@ -277,6 +278,7 @@ internal sealed class Widget : Surface
         {
             timer.Dispose();
             sampler.Disks.Dispose();
+            sampler.Gpu.Dispose();
             settings?.Dispose();
             tray.Dispose();
             details.Dispose();

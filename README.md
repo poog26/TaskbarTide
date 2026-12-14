@@ -1,6 +1,6 @@
 # Taskbar Tide
 
-A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, memory and disk activity, then click to inspect a spike across the last two minutes. No installer, administrator access or account required.
+A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, memory, NVIDIA GPU compute, VRAM and disk activity, then click to inspect a spike across the last two minutes. No installer, administrator access or account required.
 
 ![Compact strip with four live readings and sparklines](images/strip.png)
 
@@ -11,7 +11,7 @@ A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, mem
 1. Save `TaskbarTide.exe` in a permanent folder. The Windows 11 x64 build includes its runtime and is unsigned. If SmartScreen warns you, verify the file against the release digest with `Get-FileHash .\TaskbarTide.exe -Algorithm SHA256` in PowerShell, or build from source. Run the executable once verified.
 2. Drag the strip from above the taskbar onto an empty stretch of the taskbar. Drag up to float it again. Tide remembers the position.
 3. Click the strip for history and session totals. Click again or click the chart to close it. Right-click the strip or tray icon for **Settings**, placement options, resetting totals, Task Manager and Exit.
-4. Hover a graph to inspect all four readings at the same timestamp. The marker follows that sample as the graphs scroll. Move off the graph to return to live readings. Click the **Last … s** button to cycle through 30, 60 and 120 seconds and save that range.
+4. Hover a graph to inspect all readings at the same timestamp. The marker follows that sample as the graphs scroll. Move off the graph to return to live readings. Click the **Last … s** button to cycle through 30, 60 and 120 seconds and save that range.
 
 ![History panel with network peaks, CPU, memory, session transfers and disk activity](images/history.png)
 
@@ -66,6 +66,7 @@ Tide is an independent overlay, not an Explorer extension. **It does not reserve
 
 - Virtual adapters can count traffic twice. Select your physical adapter to avoid double counting. This isn't an ISP usage meter.
 - CPU is non-idle time. Memory is physical RAM in use. Both graphs run from 0 to 100%.
+- **GPU** shows the percentage of time kernels ran on the first NVIDIA GPU reported by the driver (NVML). **VRAM** measures dedicated memory occupied, not bandwidth. Click the strip for used and total GiB. Both graphs use a fixed 0–100% scale. Unsupported systems keep the original layout. Disable **GPU compute and VRAM** under Appearance to stop polling, which can help keep a laptop GPU asleep.
 - Tide keeps the most recent 120 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
 
 ## Updates, privacy and removal

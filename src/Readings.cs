@@ -4,7 +4,7 @@ internal sealed class Readings
 {
     public const int Capacity = 120;
     readonly DateTime[] timestamps = new DateTime[Capacity];
-    readonly double[,] values = new double[4, Capacity];
+    readonly double[,] values = new double[6, Capacity];
     int next;
     public int Count { get; private set; }
     int Slot(int index) => (next + Capacity - Count + index) % Capacity;
@@ -18,13 +18,15 @@ internal sealed class Readings
         return age < Count ? Count - 1 - age : -1;
     }
 
-    public void Add(double down, double up, double cpu, double ram)
+    public void Add(double down, double up, double cpu, double ram, double gpu = double.NaN, double vram = double.NaN)
     {
         timestamps[next] = DateTime.Now;
         values[0, next] = down;
         values[1, next] = up;
         values[2, next] = cpu;
         values[3, next] = ram;
+        values[4, next] = gpu;
+        values[5, next] = vram;
         next = (next + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
     }

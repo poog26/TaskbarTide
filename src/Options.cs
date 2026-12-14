@@ -7,6 +7,7 @@ internal sealed record Options
     public int Layout { get; init; }
     public bool Graphs { get; init; } = true;
     public bool Filled { get; init; } = true;
+    public bool ShowGpu { get; init; } = true;
     public bool ShowDisks { get; init; } = true;
     public string DriveLetters { get; init; } = "";
 

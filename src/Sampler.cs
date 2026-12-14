@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 internal sealed class Sampler
 {
+    public GpuActivity Gpu { get; } = new();
     public DiskActivity Disks { get; } = new();
     public UsageMeters Usage { get; } = new();
     [DllImport("kernel32.dll")]
@@ -99,7 +100,8 @@ internal sealed class Sampler
             Downloaded += down;
             Uploaded += up;
         }
+        var (gpu, vram) = options.ShowGpu ? Gpu.Sample() : (double.NaN, double.NaN);
         History.Add(ready ? Readings.Rate(down, elapsed) : double.NaN,
-            ready ? Readings.Rate(up, elapsed) : double.NaN, cpu, ram);
+            ready ? Readings.Rate(up, elapsed) : double.NaN, cpu, ram, gpu, vram);
     }
 }

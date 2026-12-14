@@ -6,26 +6,31 @@ internal sealed class Plot : IDisposable
     const int StripHeight = 36;
     const int PanelWidth = 400;
     string Drives => Settings.DriveLetters.Length == 0 ? sampler.Disks.Detected : Settings.DriveLetters;
-    public int PanelHeight => 436 + (Settings.ShowDisks ? 46 : 0) + (Settings.ShowUsage ? 98 : 0);
+    int MetricCount => Settings.ShowGpu && sampler.Gpu.Available ? 6 : 4;
+    bool Dense => MetricCount == 6 && Settings.Layout != 1;
+    public int PanelHeight => 112 + MetricCount * RowHeight + (Settings.ShowDisks ? 46 : 0) + (Settings.ShowUsage ? 98 : 0);
     const int StripInset = 3;
-    const int ColumnGap = 8;
-    const int GraphGap = 4;
-    const int NetworkGraph = 33, SystemGraph = 30;
-    const int NetworkTag = 12, SystemTag = 29;
+    int ColumnGap => Dense ? 5 : 8;
+    int GraphGap => Dense ? 2 : 4;
+    int NetworkGraph => Dense ? 24 : 33;
+    int SystemGraph => Dense ? 20 : 30;
+    int NetworkTag => Dense ? 10 : 12;
+    int SystemTag => Dense ? 24 : 29;
 
-    static readonly string[] Names = ["Download", "Upload", "CPU", "Memory"];
-    static readonly string[] ShortNames = ["↓", "↑", "CPU", "RAM"];
+    static readonly string[] Names = ["Download", "Upload", "CPU", "Memory", "GPU", "VRAM"];
+    static readonly string[] ShortNames = ["↓", "↑", "CPU", "RAM", "GPU", "VRAM"];
     static readonly Color[][] Palettes =
     [
-        [Color.FromArgb(68, 223, 193), Color.FromArgb(103, 190, 255), Color.FromArgb(194, 156, 255), Color.FromArgb(255, 183, 113)],
-        [Color.FromArgb(62, 224, 239), Color.FromArgb(132, 163, 255), Color.FromArgb(109, 211, 172), Color.FromArgb(250, 153, 198)],
-        [Color.FromArgb(0, 217, 255), Color.FromArgb(255, 228, 72), Color.FromArgb(255, 132, 218), Color.FromArgb(113, 255, 116)]
+        [Color.FromArgb(68, 223, 193), Color.FromArgb(103, 190, 255), Color.FromArgb(194, 156, 255), Color.FromArgb(255, 183, 113), Color.FromArgb(158, 224, 98), Color.FromArgb(255, 137, 176)],
+        [Color.FromArgb(62, 224, 239), Color.FromArgb(132, 163, 255), Color.FromArgb(109, 211, 172), Color.FromArgb(250, 153, 198), Color.FromArgb(255, 209, 123), Color.FromArgb(200, 162, 255)],
+        [Color.FromArgb(0, 217, 255), Color.FromArgb(255, 228, 72), Color.FromArgb(255, 132, 218), Color.FromArgb(113, 255, 116), Color.FromArgb(255, 151, 67), Color.FromArgb(151, 187, 255)]
     ];
     static readonly Color Dark = Color.FromArgb(18, 26, 38);
     static readonly Color Light = Color.FromArgb(246, 248, 252);
     static readonly Color Amber = Color.FromArgb(249, 153, 30);
 
     readonly Font small = new("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel);
+    readonly Font compact = new("Segoe UI Semibold", 11, FontStyle.Regular, GraphicsUnit.Pixel);
     readonly Font label = new("Segoe UI Semibold", 12, FontStyle.Regular, GraphicsUnit.Pixel);
     readonly Font reading = new("Segoe UI Semibold", 16, FontStyle.Regular, GraphicsUnit.Pixel);
     readonly Font title = new("Segoe UI Semibold", 22, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -40,7 +45,7 @@ internal sealed class Plot : IDisposable
     public bool Inspect(Point point)
     {
         int y = point.Y - FirstGraphTop;
-        int index = y >= 0 && y < 4 * RowHeight && y % RowHeight <= GraphHeight
+        int index = y >= 0 && y < MetricCount * RowHeight && y % RowHeight <= GraphHeight
             ? data.IndexAt((point.X - GraphLeft) / (double)GraphWidth, Settings.Seconds) : -1;
         int age = index < 0 ? -1 : data.Count - 1 - index;
         if (age == inspectedAge) return false;
@@ -57,15 +62,17 @@ internal sealed class Plot : IDisposable
     public Options Settings { get; set; } = new();
     public Color TaskbarColor { get; set; } = Dark;
     public Color StripBackground => Settings.Theme switch { 1 => Dark, 2 => Light, _ => TaskbarColor };
-    int NetworkWidth => NetworkTag + 54 + (Settings.Graphs ? NetworkGraph + GraphGap : 0);
-    int SystemWidth => SystemTag + 30 + (Settings.Graphs ? SystemGraph + GraphGap : 0);
+    int NetworkWidth => NetworkTag + (Dense ? 48 : 54) + (Settings.Graphs ? NetworkGraph + GraphGap : 0);
+    int SystemWidth => SystemTag + (Dense ? 26 : 30) + (Settings.Graphs ? SystemGraph + GraphGap : 0);
+    const int VramExtra = 7;
+    int HardwareWidth => SystemWidth + (Dense ? ColumnGap + SystemWidth + VramExtra : 0);
     int DiskWidth => Settings.ShowDisks && Drives.Length > 0 ? (Settings.CompactMeters ? 24 : 53) : 0;
     int UsageWidth => Settings.ShowUsage ? (Settings.CompactMeters ? 43 : 96) : 0;
     public int StripWidth => 2 * StripInset + DiskWidth + UsageWidth + (Settings.Layout switch
     {
         1 => NetworkWidth,
-        2 => SystemWidth,
-        _ => NetworkWidth + ColumnGap + SystemWidth
+        2 => HardwareWidth,
+        _ => NetworkWidth + ColumnGap + HardwareWidth
     });
 
     public Plot(Sampler sampler)
@@ -103,30 +110,33 @@ internal sealed class Plot : IDisposable
         g.FillRectangle(brush, 0, 0, StripWidth, StripHeight);
 
         int first = Settings.Layout == 2 ? 2 : 0;
-        int last = Settings.Layout == 1 ? 2 : 4;
-        if (Settings.Layout == 0)
-        {
-            using var divider = new Pen(rule);
-            float dividerX = StripInset + NetworkWidth + ColumnGap / 2f;
-            g.DrawLine(divider, dividerX, 5, dividerX, 31);
-        }
+        int last = Settings.Layout == 1 ? 2 : MetricCount;
+        var font = Dense ? compact : label;
+        using var divider = new Pen(rule);
 
         for (int metric = first; metric < last; metric++)
         {
             bool network = metric < 2;
             float x = StripInset + (!network && first == 0 ? NetworkWidth + ColumnGap : 0);
+            if (metric >= 4) x += SystemWidth + ColumnGap;
+            if (metric > first && metric % 2 == 0)
+            {
+                float line = x - ColumnGap / 2f;
+                g.DrawLine(divider, line, 5, line, 31);
+            }
             float y = 1 + 18 * (metric % 2);
-            float width = network ? NetworkWidth : SystemWidth;
-            float tag = network ? NetworkTag : SystemTag;
+            int extra = metric >= 4 ? VramExtra : 0;
+            float width = network ? NetworkWidth : SystemWidth + extra;
+            float tag = network ? NetworkTag : SystemTag + extra;
             Color accent = Accent(metric, background, ink);
-            Text(g, brush, ShortNames[metric], label, accent, x, y);
+            Text(g, brush, ShortNames[metric], font, accent, x, y, tag - 1);
             if (Settings.Graphs)
             {
                 var box = new RectangleF(x + tag, y + 3, network ? NetworkGraph : SystemGraph, 11);
                 Graph(g, metric, box, start, end, data.Scale(metric, Settings), accent, rule, warning, false);
                 tag += box.Width + GraphGap;
             }
-            Text(g, brush, Format(metric, Current(metric, end)), label, ink, x + tag, y, width - tag);
+            Text(g, brush, Format(metric, Current(metric, end)), font, ink, x + tag, y, width - tag);
         }
 
         int left = StripWidth - StripInset - UsageWidth - DiskWidth;
@@ -215,7 +225,7 @@ internal sealed class Plot : IDisposable
         Text(g, brush, $"Last {Settings.Seconds} s", label, ink, 308, 22);
         Text(g, brush, "›", label, brand, 374, 21);
 
-        for (int metric = 0; metric < Names.Length; metric++)
+        for (int metric = 0; metric < MetricCount; metric++)
         {
             float top = FirstGraphTop - 30 + metric * RowHeight;
             double current = inspecting ? data[metric, selected] : Current(metric, end);
@@ -231,7 +241,10 @@ internal sealed class Plot : IDisposable
                 Rounded(g, brush, new RectangleF(213, top + 6, 50, 17), 5, Mix(card, warning, .14));
                 Text(g, brush, "CLIPPED", small, warning, 219, top + 7);
             }
-            Text(g, brush, Format(metric, current), reading, accent, 375, top + 4, clipped ? 103 : 165, true);
+            string value = Format(metric, current);
+            if (metric == 5 && !double.IsNaN(current))
+                value = $"{sampler.Gpu.Capacity / 1073741824d * current / 100:0.0} / {sampler.Gpu.Capacity / 1073741824d:0.#} GiB  ·  {value}";
+            Text(g, brush, value, reading, accent, 375, top + 4, clipped ? 103 : 165, true);
 
             var box = new RectangleF(GraphLeft, top + 30, GraphWidth, GraphHeight);
             Graph(g, metric, box, start, end, axis, accent, rule, warning, true);
@@ -254,6 +267,7 @@ internal sealed class Plot : IDisposable
             Text(g, brush, Format(metric, axis.Floor), small, axis.Floor > 0 ? accent : muted, 375, box.Bottom - 7, 68, true);
         }
 
+        g.TranslateTransform(0, (MetricCount - 4) * RowHeight);
         Rounded(g, brush, new RectangleF(13, 379, 374, 44), 9, card, outline);
         Text(g, brush, "SESSION TRANSFERS", small, muted, 24, 383);
         Text(g, brush, "↓ Downloaded", label, Accent(0, card, ink), 24, 398);
@@ -453,6 +467,7 @@ internal sealed class Plot : IDisposable
     public void Dispose()
     {
         small.Dispose();
+        compact.Dispose();
         micro.Dispose();
         label.Dispose();
         reading.Dispose();
