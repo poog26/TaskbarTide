@@ -7,6 +7,8 @@ internal sealed class Readings
     readonly double[,] values = new double[6, Capacity];
     int next;
     public int Count { get; private set; }
+    /// <summary>Samples ever added, so a sample keeps its identity as the window scrolls.</summary>
+    public long Added { get; private set; }
     int Slot(int index) => (next + Capacity - Count + index) % Capacity;
     public double this[int metric, int index] => values[metric, Slot(index)];
     public DateTime TimeAt(int index) => timestamps[Slot(index)];
@@ -18,9 +20,23 @@ internal sealed class Readings
         return age < Count ? Count - 1 - age : -1;
     }
 
-    public void Add(double down, double up, double cpu, double ram, double gpu = double.NaN, double vram = double.NaN)
+    public void Add(double down, double up, double cpu, double ram, double gpu = double.NaN, double vram = double.NaN) =>
+        Add(DateTime.Now, down, up, cpu, ram, gpu, vram);
+
+    /// <summary>Whole sample intervals skipped when <paramref name="elapsed"/> seconds passed since the last sample.</summary>
+    public static int Missed(double elapsed) => elapsed > 2.5 ? Math.Min(Capacity, (int)Math.Round(elapsed) - 1) : 0;
+
+    /// <summary>Insert empty samples, one second apart, that end just before now.</summary>
+    public void Pad(int count)
     {
-        timestamps[next] = DateTime.Now;
+        var now = DateTime.Now;
+        for (int i = count; i > 0; i--)
+            Add(now.AddSeconds(-i), double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN);
+    }
+
+    void Add(DateTime time, double down, double up, double cpu, double ram, double gpu, double vram)
+    {
+        timestamps[next] = time;
         values[0, next] = down;
         values[1, next] = up;
         values[2, next] = cpu;
@@ -29,6 +45,7 @@ internal sealed class Readings
         values[5, next] = vram;
         next = (next + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
+        Added++;
     }
 
     public void ClearNetwork()

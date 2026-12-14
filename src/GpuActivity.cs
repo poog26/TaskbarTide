@@ -23,6 +23,7 @@ internal sealed class GpuActivity : IDisposable
     nint device;
     bool initialized, unsupported;
     long retryAt;
+    int failures;
     public bool Available { get; private set; }
     public ulong Capacity { get; private set; }
 
@@ -47,13 +48,21 @@ internal sealed class GpuActivity : IDisposable
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             unsupported = true;
+            Available = false;
         }
         if (double.IsNaN(compute) && double.IsNaN(vram))
         {
             Dispose();
             retryAt = Environment.TickCount64 + 15000;
+            // Tolerate one transient failure; after the retry also fails (driver removed,
+            // eGPU unplugged) return the strip to the four-metric layout until NVML recovers.
+            if (++failures >= 2) Available = false;
         }
-        else Available = true;
+        else
+        {
+            failures = 0;
+            Available = true;
+        }
         return (compute, vram);
     }
 

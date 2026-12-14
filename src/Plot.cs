@@ -4,7 +4,7 @@ using System.Drawing.Text;
 internal sealed class Plot : IDisposable
 {
     const int StripHeight = 36;
-    const int PanelWidth = 400;
+    public const int PanelWidth = 400;
     string Drives => Settings.DriveLetters.Length == 0 ? sampler.Disks.Detected : Settings.DriveLetters;
     int MetricCount => Settings.ShowGpu && sampler.Gpu.Available ? 6 : 4;
     bool Dense => MetricCount == 6 && Settings.Layout != 1;
@@ -40,23 +40,18 @@ internal sealed class Plot : IDisposable
     readonly Readings data;
     const int GraphLeft = 23, GraphWidth = 276, FirstGraphTop = 84, GraphHeight = 38, RowHeight = 81;
     public static readonly Rectangle RangeButton = new(298, 18, 88, 25);
-    int inspectedAge = -1;
+    // Serial number of the inspected sample, so the marker follows it as traces scroll.
+    long inspected = -1;
 
     public bool Inspect(Point point)
     {
         int y = point.Y - FirstGraphTop;
         int index = y >= 0 && y < MetricCount * RowHeight && y % RowHeight <= GraphHeight
             ? data.IndexAt((point.X - GraphLeft) / (double)GraphWidth, Settings.Seconds) : -1;
-        int age = index < 0 ? -1 : data.Count - 1 - index;
-        if (age == inspectedAge) return false;
-        inspectedAge = age;
+        long serial = index < 0 ? -1 : data.Added - data.Count + index;
+        if (serial == inspected) return false;
+        inspected = serial;
         return true;
-    }
-
-    public void AdvanceInspection()
-    {
-        // Keep the selected instant under inspection as the traces scroll left.
-        if (inspectedAge >= 0 && ++inspectedAge >= Settings.Seconds) inspectedAge = -1;
     }
 
     public Options Settings { get; set; } = new();
@@ -217,9 +212,12 @@ internal sealed class Plot : IDisposable
             g.DrawLine(wave, 36, 29, 40, 29);
         }
         Text(g, brush, "Taskbar Tide", title, ink, 55, 8);
-        int selected = inspectedAge >= 0 ? end - 1 - inspectedAge : -1;
-        bool inspecting = selected >= start;
-        string status = inspecting ? $"AT {data.TimeAt(selected):HH:mm:ss}   ·   {inspectedAge} s ago" : "LIVE   ·   Hover a graph to inspect";
+        int selected = inspected < 0 ? -1 : (int)(inspected - (data.Added - data.Count));
+        bool inspecting = selected >= start && selected < end;
+        int age = end - 1 - selected;
+        string status = inspecting
+            ? $"AT {data.TimeAt(selected):HH:mm:ss}   ·   {Math.Round((data.TimeAt(end - 1) - data.TimeAt(selected)).TotalSeconds):0} s ago"
+            : "LIVE   ·   Hover a graph to inspect";
         Text(g, brush, status, small, inspecting ? brand : muted, 56, 37);
         Rounded(g, brush, RangeButton, 12, card, outline);
         Text(g, brush, $"Last {Settings.Seconds} s", label, ink, 308, 22);
@@ -250,7 +248,7 @@ internal sealed class Plot : IDisposable
             Graph(g, metric, box, start, end, axis, accent, rule, warning, true);
             if (inspecting)
             {
-                float x = box.Right - inspectedAge * box.Width / (Settings.Seconds - 1);
+                float x = box.Right - age * box.Width / (Settings.Seconds - 1);
                 using var cursor = new Pen(Color.FromArgb(160, ink));
                 g.DrawLine(cursor, x, box.Top, x, box.Bottom);
                 if (!double.IsNaN(current))

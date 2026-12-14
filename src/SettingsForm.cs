@@ -42,12 +42,18 @@ internal sealed class SettingsForm : Form
     private readonly System.Windows.Forms.Timer previewTimer = new() { Interval = 1000 };
     private readonly Plot previewPlot;
     private readonly StripPreview preview;
+    private readonly Label adapterNote = Caption("", new Padding(0, 0, 0, 6));
+    private readonly Icon? windowIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+    private readonly Sampler sampler;
+    private Options baseline;
     private bool loading;
 
-    public SettingsForm(Options current, Sampler sampler, Color taskbarColor, Func<Options, bool> apply)
+    public SettingsForm(Options current, Sampler sampler, Color taskbarColor, Func<Options> live, Func<Options, bool> apply)
     {
+        this.sampler = sampler;
+        baseline = current;
         Text = "Taskbar Tide Settings";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon = windowIcon;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         MinimizeBox = false;
@@ -159,15 +165,17 @@ internal sealed class SettingsForm : Form
         shell.Controls.Add(main, 1, 0);
 
         var reset = Command("&Reset defaults");
-        reset.AccessibleDescription = "Restore defaults in this dialog. Save changes to keep them.";
-        reset.Click += (_, _) => LoadOptions(new Options());
+        reset.AccessibleDescription = "Restore defaults in this dialog, except Launch on sign-in. Save changes to keep them.";
+        // Sign-in registration is a system change, not a display preference; keep it as is.
+        reset.Click += (_, _) => LoadOptions(new Options() with { Startup = startup.Checked });
         var cancel = Command("Cancel");
         cancel.Click += (_, _) => Close();
         cancel.CausesValidation = false;
         var save = Command("&Save changes");
         save.Click += (_, _) =>
         {
-            if (apply(ReadOptions())) Close();
+            // Save only what was edited here, over any change made while the dialog was open.
+            if (apply(Options.Merge(baseline, ReadOptions(), live()))) Close();
         };
         AcceptButton = save;
         CancelButton = cancel;
@@ -221,6 +229,7 @@ internal sealed class SettingsForm : Form
     {
         var form = Fields();
         AddField(form, "&Adapter", adapter);
+        AddWide(form, adapterNote);
         AddField(form, "Traffic &units", units);
         AddField(form, "Graph &history", history);
         AddField(form, "Graph &scale", scaleMode);
@@ -241,20 +250,33 @@ internal sealed class SettingsForm : Form
         return ScrollPage(form);
     }
 
+    /// <summary>Apply a change made outside the dialog to every field the user has not edited.</summary>
+    public void Rebase(Options live)
+    {
+        LoadOptions(Options.Merge(baseline, ReadOptions(editing: true), live));
+        baseline = live;
+    }
+
     private void PopulateAdapters(string currentId)
     {
         adapter.Items.Add(new AdapterChoice("", "Automatic (physical adapters)"));
         adapter.Items.Add(new AdapterChoice(NetworkAdapters.All, "All adapters (includes virtual traffic)"));
         try
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().OrderBy(nic => nic.Name, StringComparer.CurrentCultureIgnoreCase))
-                if (nic.Id == currentId || nic.OperationalStatus != OperationalStatus.Up || NetworkAdapters.Addressed(nic))
-                    adapter.Items.Add(new AdapterChoice(nic.Id, nic.Name));
+            // Same rules as sampling: no loopback, tunnels, filter layers or removed devices.
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces()
+                .Select(sampler.Adapters.Describe)
+                .Where(nic => nic.Id == currentId || NetworkAdapters.Listed(nic))
+                .OrderBy(nic => !nic.Up).ThenBy(nic => nic.Name, StringComparer.CurrentCultureIgnoreCase))
+                adapter.Items.Add(new AdapterChoice(nic.Id, nic.Up ? nic.Name : nic.Name + " (disconnected)"));
         }
         catch (NetworkInformationException)
         {
             adapter.AccessibleDescription = "Windows could not list individual network adapters.";
         }
+        if (sampler.Adapters.ClassificationFailed)
+            adapter.AccessibleDescription = adapterNote.Text =
+                "Windows did not report which adapters are physical. Automatic is counting one adapter.";
 
         if (currentId.Length != 0 && !adapter.Items.Cast<AdapterChoice>().Any(choice => choice.Id == currentId))
             adapter.Items.Add(new AdapterChoice(currentId, $"Unavailable adapter ({currentId})"));
@@ -440,6 +462,7 @@ internal sealed class SettingsForm : Form
         base.Dispose(disposing);
         if (disposing)
         {
+            windowIcon?.Dispose();
             headingFont.Dispose();
             brandFont.Dispose();
         }

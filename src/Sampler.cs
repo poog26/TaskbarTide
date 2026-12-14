@@ -20,7 +20,7 @@ internal sealed class Sampler
     [DllImport("kernel32.dll")]
     static extern bool GlobalMemoryStatusEx(ref Memory status);
 
-    readonly NetworkAdapters adapters = new();
+    public NetworkAdapters Adapters { get; } = new();
     readonly Dictionary<string, (long Down, long Up)> previous = new();
     long timestamp;
     ulong idle, kernel, user;
@@ -50,7 +50,7 @@ internal sealed class Sampler
         if (options.ShowDisks) Disks.Sample();
         if (options.ShowUsage) Usage.Refresh();
         long now = Stopwatch.GetTimestamp();
-        double elapsed = Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds;
+        double elapsed = timestamp == 0 ? 0 : Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds;
         timestamp = now;
         double cpu = double.NaN, ram = double.NaN;
         bool valid = GetSystemTimes(out var i, out var k, out var u);
@@ -70,7 +70,7 @@ internal sealed class Sampler
         seen.Clear();
         try
         {
-            foreach (var nic in adapters.Select(NetworkInterface.GetAllNetworkInterfaces(), Adapter))
+            foreach (var nic in Adapters.Select(NetworkInterface.GetAllNetworkInterfaces(), Adapter))
             {
                 var stats = nic.GetIPStatistics();
                 long received = stats.BytesReceived, sent = stats.BytesSent;
@@ -99,6 +99,8 @@ internal sealed class Sampler
             Uploaded += up;
         }
         var (gpu, vram) = options.ShowGpu ? Gpu.Sample() : (double.NaN, double.NaN);
+        // Sleep or a stalled UI thread: leave a gap so the 1 s-per-point axis stays truthful.
+        History.Pad(Readings.Missed(elapsed));
         History.Add(ready ? Readings.Rate(down, elapsed) : double.NaN,
             ready ? Readings.Rate(up, elapsed) : double.NaN, cpu, ram, gpu, vram);
     }

@@ -9,5 +9,6 @@
     <Compile Include="../src/Readings.cs" />
     <Compile Include="../src/Options.cs" />
     <Compile Include="../src/UsageMeters.cs" />
+    <Compile Include="../src/NetworkAdapters.cs" />
   </ItemGroup>
 </Project>

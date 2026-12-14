@@ -10,6 +10,9 @@ internal static class Program
     {
         using var mutex = new Mutex(true, @"Local\TaskbarTide", out bool first);
         if (!first) return;
+        // A recurring fault in the 1 s timer must not stack modal crash dialogs.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => ErrorLog.Write(e.Exception);
         ApplicationConfiguration.Initialize();
         var widget = new Widget(args.Contains("--left"));
         if (args.Contains("--settings")) widget.Shown += (_, _) => widget.OpenSettings();
@@ -17,10 +20,35 @@ internal static class Program
     }
 }
 
+internal static class ErrorLog
+{
+    static readonly HashSet<string> seen = new();
+
+    /// <summary>Record each distinct failure once per session in %LOCALAPPDATA%\TaskbarTide\errors.log.</summary>
+    public static void Write(Exception error)
+    {
+        if (seen.Count >= 20 || !seen.Add(error.GetType().FullName + "@" + error.TargetSite)) return;
+        try
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskbarTide");
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "errors.log");
+            if (new FileInfo(path) is { Exists: true, Length: > 256 * 1024 }) File.Delete(path);
+            File.AppendAllText(path, $"{DateTime.Now:O} Taskbar Tide {Application.ProductVersion}{Environment.NewLine}{error}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
 internal class Surface : Form
 {
     protected readonly Plot Chart;
-    protected float ScaleFactor => DeviceDpi / 96f;
+    /// <summary>Set by the owner when the surface is drawn at a fixed or reduced scale.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public float? PanelScale { get; set; }
+    public float ScaleFactor => PanelScale ?? DeviceDpi / 96f;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Action? Rearrange { get; set; }
     protected int Px(int value) => (int)Math.Round(value * ScaleFactor);
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
@@ -47,6 +75,13 @@ internal class Surface : Form
     }
 
     protected override void OnPaint(PaintEventArgs e) => Chart.Draw(e.Graphics, this is not Widget, ScaleFactor);
+
+    // Form handlers run before WinForms applies the suggested rectangle; reposition after it.
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        Rearrange?.Invoke();
+    }
 }
 
 internal sealed class Widget : Surface
@@ -54,6 +89,9 @@ internal sealed class Widget : Surface
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out BoundsRect rect);
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] static extern bool IsZoomed(nint window);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowStyle(nint window, int index = -16);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [StructLayout(LayoutKind.Sequential)]
     struct BoundsRect { public int Left, Top, Right, Bottom; }
 
@@ -64,12 +102,14 @@ internal sealed class Widget : Surface
     readonly Sampler sampler;
     readonly Surface details;
     readonly NotifyIcon tray;
+    readonly Icon? trayIcon;
     readonly ContextMenuStrip menu = new();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     Point? anchor;
     Point origin;
     bool dragging, docked, hidden;
     int offset;
+    string monitor = "";
 
     public Widget(bool left) : this(new Sampler(), left) { }
     Widget(Sampler source, bool left) : base(new Plot(source), "Taskbar Tide")
@@ -81,8 +121,9 @@ internal sealed class Widget : Surface
             Startup = run?.GetValue("TaskbarTide") is string
         };
         sampler.SelectAdapter(Chart.Settings.Adapter);
-        details = new Surface(Chart, "Taskbar Tide history");
-        Point Logical(Point p) => new((int)Math.Round(p.X / ScaleFactor), (int)Math.Round(p.Y / ScaleFactor));
+        details = new Surface(Chart, "Taskbar Tide history") { PanelScale = ScaleFactor };
+        // Use the panel's own drawing scale so hover and clicks match what is painted.
+        Point Logical(Point p) => new((int)Math.Round(p.X / details.ScaleFactor), (int)Math.Round(p.Y / details.ScaleFactor));
         details.MouseMove += (_, e) =>
         {
             var point = Logical(e.Location);
@@ -99,10 +140,14 @@ internal sealed class Widget : Surface
             if (e.Button != MouseButtons.Left) return;
             if (!Plot.RangeButton.Contains(Logical(e.Location))) { details.Hide(); return; }
             int seconds = Chart.Settings.Seconds switch { 30 => 60, 60 => 120, _ => 30 };
-            ApplySettings(Chart.Settings with { Seconds = seconds });
+            if (ApplySettings(Chart.Settings with { Seconds = seconds }) && settings is { IsDisposed: false })
+                settings.Rebase(Chart.Settings);
         };
+        details.Rearrange = () => { if (details.Visible) PositionHistory(); };
+        Rearrange = () => { if (anchor == null) PositionWidget(); };
         docked = left || Registry.GetValue(Key, "Docked", 0) is 1;
         offset = left ? 12 : Registry.GetValue(Key, "Offset", -1) as int? ?? -1;
+        monitor = left ? "" : Registry.GetValue(Key, "Monitor", "") as string ?? "";
         menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
         menu.Items.Add("Show / hide history", null, (_, _) => ToggleHistory());
         menu.Items.Add("Reset session totals", null, (_, _) => { sampler.ResetTotals(); details.Invalidate(); });
@@ -113,7 +158,8 @@ internal sealed class Widget : Surface
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Taskbar Tide", null, (_, _) => Close());
         ContextMenuStrip = details.ContextMenuStrip = menu;
-        tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
+        trayIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        tray = new NotifyIcon { Icon = trayIcon,
             Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleHistory(); };
         sampler.Sample(Chart.Settings);
@@ -125,7 +171,7 @@ internal sealed class Widget : Surface
     {
         if (settings is { IsDisposed: false }) { settings.WindowState = FormWindowState.Normal; settings.Activate(); return; }
         details.Hide();
-        settings = new SettingsForm(Chart.Settings, sampler, Chart.TaskbarColor, ApplySettings);
+        settings = new SettingsForm(Chart.Settings, sampler, Chart.TaskbarColor, () => Chart.Settings, ApplySettings);
         settings.Show();
     }
 
@@ -143,7 +189,7 @@ internal sealed class Widget : Surface
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            MessageBox.Show(settings, error.Message, "Could not save Taskbar Tide settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(settings is { IsDisposed: false } ? settings : null, error.Message, "Could not save Taskbar Tide settings", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         sampler.SelectAdapter(value.Adapter);
@@ -166,11 +212,7 @@ internal sealed class Widget : Surface
     void RefreshData()
     {
         sampler.Sample(Chart.Settings);
-        Chart.AdvanceInspection();
-        var screen = Screen.PrimaryScreen!.Bounds;
-        var foreground = GetForegroundWindow();
-        bool full = Chart.Settings.HideFullscreen && GetWindowRect(foreground, out var r) && r.Left <= screen.Left && r.Top <= screen.Top &&
-            r.Right >= screen.Right && r.Bottom >= screen.Bottom && !IsDesktop(foreground);
+        bool full = Chart.Settings.HideFullscreen && FullScreenApp(Home);
         if (hidden != full)
         {
             hidden = full;
@@ -193,18 +235,36 @@ internal sealed class Widget : Surface
         return name.ToString() is "Progman" or "WorkerW";
     }
 
+    bool FullScreenApp(Screen screen)
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == 0 || IsDesktop(foreground) || !GetWindowRect(foreground, out var r)) return false;
+        var b = screen.Bounds;
+        if (r.Left > b.Left || r.Top > b.Top || r.Right < b.Right || r.Bottom < b.Bottom) return false;
+        // With an auto-hiding taskbar an ordinary maximized window also covers the monitor.
+        const int Caption = 0x00C00000;
+        if (!IsZoomed(foreground) || (GetWindowStyle(foreground) & Caption) != Caption) return true;
+        // Still honor apps Windows itself treats as full-screen (D3D, presentation, busy).
+        return SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4;
+    }
+
+    /// <summary>The display Tide was placed on, or the primary display if it is gone.</summary>
+    Screen Home => Screen.AllScreens.FirstOrDefault(s => s.DeviceName == monitor) ?? Screen.PrimaryScreen!;
+
+    static int Fit(int value, int min, int max) => Math.Max(min, Math.Min(value, max));
+
     void PositionWidget()
     {
-        var screen = Screen.PrimaryScreen!;
+        var screen = Home;
         var work = screen.WorkingArea;
         int bar = screen.Bounds.Bottom - work.Bottom;
         int width = Px(Chart.StripWidth), height = Px(36);
         int x = offset < 0 ? work.Right - width - Px(12) : work.Left + Px(offset);
         int y = docked && bar >= height ? work.Bottom + (bar - height) / 2 : work.Bottom - height - Px(8);
-        Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), y, width, height);
+        Bounds = new Rectangle(Fit(x, work.Left, work.Right - width), y, width, height);
         if (Chart.Settings.Theme == 0 && Environment.TickCount64 >= nextColorCheck)
         {
-            Chart.TaskbarColor = TaskbarColor.Sample(Bounds, Chart.TaskbarColor);
+            Chart.TaskbarColor = TaskbarColor.Sample(Bounds, screen, Chart.TaskbarColor);
             nextColorCheck = Environment.TickCount64 + 5000;
         }
         BackColor = Chart.StripBackground;
@@ -214,9 +274,17 @@ internal sealed class Widget : Surface
 
     void PositionHistory()
     {
-        var work = Screen.PrimaryScreen!.WorkingArea;
-        int width = Px(400), height = Px(Chart.PanelHeight);
-        details.Bounds = new Rectangle(Math.Clamp(Left, work.Left, work.Right - width), Top - height - Px(8), width, height);
+        var work = Home.WorkingArea;
+        // Shrink the panel to the room above the strip instead of pushing it off screen.
+        int gap = Px(8);
+        float room = Math.Max(0, Top - gap - work.Top);
+        float zoom = Math.Min(room / (Chart.PanelHeight * ScaleFactor), work.Width / (Plot.PanelWidth * ScaleFactor));
+        float scale = ScaleFactor * Math.Clamp(zoom, 0.6f, 1f);
+        int width = (int)Math.Ceiling(Plot.PanelWidth * scale), height = (int)Math.Ceiling(Chart.PanelHeight * scale);
+        bool rescaled = details.PanelScale != scale;
+        details.PanelScale = scale;
+        details.Bounds = new Rectangle(Fit(Left, work.Left, work.Right - width), Math.Max(work.Top, Top - gap - height), width, height);
+        if (rescaled) details.Invalidate();
     }
 
     void ToggleHistory()
@@ -227,14 +295,23 @@ internal sealed class Widget : Surface
         details.Show(this);
     }
 
-    void MoveTo(int x, bool dock)
+    void MoveTo(int x, bool dock, string? display = null)
     {
         offset = x;
         docked = dock;
+        monitor = display ?? monitor;
         nextColorCheck = 0;
         PositionWidget();
-        Registry.SetValue(Key, "Offset", offset);
-        Registry.SetValue(Key, "Docked", docked ? 1 : 0);
+        try
+        {
+            Registry.SetValue(Key, "Offset", offset);
+            Registry.SetValue(Key, "Docked", docked ? 1 : 0);
+            Registry.SetValue(Key, "Monitor", monitor);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            ErrorLog.Write(error); // The new position still applies for this session.
+        }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -267,8 +344,11 @@ internal sealed class Widget : Surface
         if (!dragging) ToggleHistory();
         else
         {
-            var work = Screen.PrimaryScreen!.WorkingArea;
-            MoveTo(Math.Max(0, (int)Math.Round((Left - work.Left) / ScaleFactor)), PointToScreen(e.Location).Y >= work.Bottom);
+            var cursor = PointToScreen(e.Location);
+            var screen = Screen.FromPoint(cursor);
+            var work = screen.WorkingArea;
+            MoveTo(Math.Max(0, (int)Math.Round((Left - work.Left) / ScaleFactor)), cursor.Y >= work.Bottom,
+                screen.Primary ? "" : screen.DeviceName);
         }
     }
 
@@ -281,6 +361,7 @@ internal sealed class Widget : Surface
             sampler.Gpu.Dispose();
             settings?.Dispose();
             tray.Dispose();
+            trayIcon?.Dispose();
             details.Dispose();
             menu.Dispose();
             Chart.Dispose();

@@ -26,6 +26,19 @@ internal sealed record Options
     public string Adapter { get; init; } = "";
     public int Seconds { get; init; } = 60;
 
+    /// <summary>
+    /// Apply only the fields a dialog changed from <paramref name="baseline"/> on top of
+    /// <paramref name="live"/>, so changes made elsewhere meanwhile are not reverted.
+    /// </summary>
+    public static Options Merge(Options baseline, Options edited, Options live)
+    {
+        var result = live with { };
+        foreach (var property in typeof(Options).GetProperties())
+            if (property.CanWrite && !Equals(property.GetValue(edited), property.GetValue(baseline)))
+                property.SetValue(result, property.GetValue(edited));
+        return result;
+    }
+
     public static Options Parse(string json)
     {
         Options value;

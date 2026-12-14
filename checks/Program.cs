@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using static Readings;
 
 void Check(bool ok, string scenario)
@@ -76,3 +77,56 @@ var usage = ParseUsage("<five_used>12.5</five_used><weekly_used>89</weekly_used>
 Check(usage.Five == 12.5 && usage.Week == 89 && !usage.IsStale(1100) && usage.IsStale(1601), "usage windows and cache expiry");
 var missing = ParseUsage("<weekly_used>101</weekly_used>");
 Check(double.IsNaN(missing.Five) && double.IsNaN(missing.Week), "missing or invalid quotas are not zero");
+
+// Network adapter selection: each byte must be counted exactly once.
+AdapterInfo Nic(string id, AdapterKind kind, bool addressed = true, NetworkInterfaceType type = NetworkInterfaceType.Ethernet,
+    bool gateway = false, OperationalStatus status = OperationalStatus.Up) => new(id, id, status, type, addressed, gateway, kind);
+string Pick(string selection, params AdapterInfo[] nics) => string.Join(",", NetworkAdapters.Choose(nics, selection));
+AdapterInfo[] desktop =
+[
+    Nic("ethernet", AdapterKind.Hardware, gateway: true),
+    Nic("wfp", AdapterKind.Filter, false), Nic("qos", AdapterKind.Filter, false), Nic("vbox", AdapterKind.Filter, false),
+    Nic("wfp-native", AdapterKind.Filter, false),
+    Nic("tailscale", AdapterKind.Virtual, type: (NetworkInterfaceType)53),
+    Nic("miniport", AdapterKind.Virtual, false),
+    Nic("loopback", AdapterKind.Virtual, type: NetworkInterfaceType.Loopback),
+    Nic("wifi", AdapterKind.Hardware, false, NetworkInterfaceType.Wireless80211, status: OperationalStatus.Down)
+];
+Check(Pick("", desktop) == "ethernet", "automatic counts Ethernet once despite filter layers, VPN and loopback");
+Check(Pick(NetworkAdapters.All, desktop) == "ethernet,tailscale", "All adds addressed virtual adapters but never filter layers");
+Check(Pick("wfp", desktop) == "wfp" && Pick("wifi", desktop) == "", "explicit selection is honored and down adapters read nothing");
+Check(Pick("", Nic("member", AdapterKind.Hardware, false), Nic("bridge", AdapterKind.Virtual, gateway: true),
+    Nic("wifi", AdapterKind.Hardware, gateway: true)) == "member,wifi", "bridged or switched NIC still counts beside Wi-Fi");
+Check(Pick("", Nic("vm-a", AdapterKind.Virtual), Nic("vm-b", AdapterKind.Virtual, gateway: true)) == "vm-b",
+    "VM without hardware uses one adapter, preferring a gateway");
+Check(Pick("", Nic("a", AdapterKind.Unknown), Nic("b", AdapterKind.Unknown, gateway: true), Nic("f", AdapterKind.Unknown, false)) == "b",
+    "unclassified adapters fall back to one adapter rather than none or all");
+Check(!NetworkAdapters.Listed(desktop[1]) && !NetworkAdapters.Listed(desktop[7]) && !NetworkAdapters.Listed(desktop[6]) &&
+    NetworkAdapters.Listed(desktop[8]) && !NetworkAdapters.Listed(Nic("ghost", AdapterKind.Hardware, status: OperationalStatus.NotPresent)),
+    "adapter list hides filters, loopback, unaddressed virtual and removed devices");
+if (OperatingSystem.IsWindows())
+{
+    // Verify the hand-written MIB_IF_ROW2 offsets against .NET's own interface data.
+    var table = NetworkAdapters.ReadTable();
+    var nics = NetworkInterface.GetAllNetworkInterfaces();
+    Check(table != null && nics.All(nic => !Guid.TryParse(nic.Id, out var g) || !table.TryGetValue(g, out var row) ||
+        row.Type == (int)nic.NetworkInterfaceType) && nics.Count(nic => Guid.TryParse(nic.Id, out var g) && table.ContainsKey(g)) > 0,
+        "MIB_IF_TABLE2 layout matches this Windows build");
+}
+
+// Sleep or a stalled UI thread leaves a gap instead of compressing hours into one second.
+Check(Missed(1.02) == 0 && Missed(2.4) == 0 && Missed(5) == 4 && Missed(86400) == Capacity, "missed sample intervals");
+var gap = new Readings();
+gap.Add(1, 1, 1, 1);
+gap.Pad(Missed(4));
+gap.Add(2, 2, 2, 2);
+Check(gap.Count == 5 && double.IsNaN(gap[0, 1]) && double.IsNaN(gap[2, 3]) && gap[0, 4] == 2 && gap.Added == 5 &&
+    (gap.TimeAt(4) - gap.TimeAt(1)).TotalSeconds is > 2.5 and < 3.5, "gaps keep one-second spacing and timestamps");
+
+// Saving the dialog only applies its own edits over changes made meanwhile.
+var opened = new Options { Seconds = 60, Bits = false, Adapter = "" };
+var edited = opened with { Bits = true };
+var meanwhile = opened with { Seconds = 120 };
+var saved = Options.Merge(opened, edited, meanwhile);
+Check(saved.Seconds == 120 && saved.Bits && Options.Merge(opened, opened, meanwhile) == meanwhile,
+    "settings dialog keeps a range change made in the history panel");

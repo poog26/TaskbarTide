@@ -20,9 +20,11 @@ A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, mem
 Right-click → **Settings** to preview the strip before saving. You can also launch a stopped copy with `--settings`.
 
 - **Appearance:** show everything, network only or system only. Choose the palette, line or filled graphs, or turn strip graphs off. The default background samples a small patch of the adjacent taskbar every five seconds. It matches the local color, not the Windows blur effect. Use light or dark mode for a fixed background.
-- **Network:** Automatic combines active physical adapters to avoid counting VPN traffic twice. If no physical adapter is available, it uses one active adapter, preferring one with a gateway. You can select a specific adapter or choose **All adapters** to include virtual interfaces (except loopback and tunnel types). Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
-- **History:** choose 30, 60 or 120 seconds. Session totals cover the time since launch, adapter change or the last reset, not just the visible graph.
-- **Behavior:** lock dragging, hide the strip over full-screen apps or start at sign-in. Startup is off by default.
+- **Network:** Automatic combines active physical adapters, so VPN traffic and the Windows filter layers stacked on each adapter are not counted twice. A physical adapter that belongs to a network bridge, team or Hyper-V external switch is still counted. If no physical adapter is available, or Windows does not report which adapters are physical, Tide counts one active adapter and prefers one with a gateway; Settings says when this happens. You can select a specific adapter or choose **All adapters** to add virtual interfaces such as VPNs (never loopback, tunnel or filter layers). The list shows present adapters only; disconnected ones are marked. Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
+- **History:** choose 30, 60 or 120 seconds. Session totals cover the time since launch, adapter change or the last reset, not just the visible graph. Time without samples, such as sleep, appears as a gap. If the panel doesn't fit above the strip, it is drawn smaller.
+- **Behavior:** lock dragging, hide the strip over full-screen apps or start at sign-in. Startup is off by default. Maximized windows don't count as full-screen, even with an auto-hiding taskbar.
+
+Saving applies only the settings changed in the dialog, so a history range picked meanwhile is kept. **Reset defaults** leaves **Launch on sign-in** unchanged.
 
 ### Compact meters
 
@@ -60,20 +62,20 @@ Tide checks every 15 seconds. If the folder is absent, it also supports UsageGla
 
 ## How it fits
 
-Tide is an independent overlay, not an Explorer extension. **It does not reserve space or move your taskbar icons.** If an icon slides underneath it, drag Tide aside or choose **Move above taskbar** from its tray menu. Tide targets a bottom taskbar on the primary display. If the work area doesn't leave enough room (including auto-hide), Tide floats above the bottom edge. `--left` starts it at the left edge for that launch.
+Tide is an independent overlay, not an Explorer extension. **It does not reserve space or move your taskbar icons.** If an icon slides underneath it, drag Tide aside or choose **Move above taskbar** from its tray menu. Tide targets a bottom taskbar. Drag it to another display to keep it there; if that display is disconnected, Tide returns to the primary display. If the work area doesn't leave enough room (including auto-hide), Tide floats above the bottom edge. `--left` starts it at the left edge for that launch.
 
 ## What the numbers mean
 
 - Adapter counters include LAN traffic, protocol overhead and other apps. **All adapters** can count the same transfer more than once. This isn't an ISP usage meter.
 - CPU is non-idle time. Memory is physical RAM in use. Both graphs run from 0 to 100%.
-- **GPU** shows the percentage of time kernels ran on the first NVIDIA GPU reported by the driver (NVML). **VRAM** measures dedicated memory occupied, not bandwidth. Click the strip for used and total GiB. Both graphs use a fixed 0–100% scale. Unsupported systems keep the original layout. Disable **GPU compute and VRAM** under Appearance to stop polling, which can help keep a laptop GPU asleep.
+- **GPU** shows the percentage of time kernels ran on the first NVIDIA GPU reported by the driver (NVML). **VRAM** measures dedicated memory occupied, not bandwidth. Click the strip for used and total GiB. Both graphs use a fixed 0–100% scale. Unsupported systems keep the original layout, and the strip returns to it if the NVIDIA driver stops responding. Disable **GPU compute and VRAM** under Appearance to stop polling, which can help keep a laptop GPU asleep.
 - Tide keeps the most recent 120 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
 
 ## Updates, privacy and removal
 
-To update, exit Tide from its tray menu and replace the executable in the same folder. Settings carry over. Tide reads system counters locally and does not transmit readings. The taskbar color sample is processed in memory, not saved.
+To update, exit Tide from its tray menu and replace the executable in the same folder. Settings carry over. Tide reads system counters locally and does not transmit readings. Unexpected errors are written once per session to `%LOCALAPPDATA%\TaskbarTide\errors.log` instead of interrupting you. The taskbar color sample is processed in memory, not saved.
 
-To remove Tide, disable start at sign-in if enabled, exit from the tray and delete the executable. Preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`. The optional startup entry is `TaskbarTide` in the current user's `Software\Microsoft\Windows\CurrentVersion\Run` key. Quota files belong to the external data source and are not deleted.
+To remove Tide, disable start at sign-in if enabled, exit from the tray and delete the executable. Preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`; delete `%LOCALAPPDATA%\TaskbarTide` for any error log. The optional startup entry is `TaskbarTide` in the current user's `Software\Microsoft\Windows\CurrentVersion\Run` key. Quota files belong to the external data source and are not deleted.
 
 ## Build and contribute
 
@@ -85,6 +87,6 @@ dotnet publish src -c Release -r win-x64 --self-contained true -p:PublishSingleF
 .\publish\TaskbarTide.exe
 ```
 
-Exit any running copy first. The checks exercise counter resets, interval timing, CPU math, formatting and history rollover. For UI changes, try both floating and docked positions and open the history panel. In bug reports please include Windows version, display scaling and taskbar auto-hide state. Crop screenshots to the widget.
+Exit any running copy first. The checks exercise counter resets, interval timing, sleep gaps, CPU math, formatting, history rollover, settings merging and network adapter selection, including the Windows adapter table layout. For UI changes, try both floating and docked positions and open the history panel. In bug reports please include Windows version, display scaling and taskbar auto-hide state. Crop screenshots to the widget.
 
 [MIT](LICENSE)

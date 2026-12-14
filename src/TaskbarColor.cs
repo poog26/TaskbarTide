@@ -4,17 +4,22 @@ using System.Runtime.InteropServices;
 internal static class TaskbarColor
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern nint FindWindow(string className, string? title);
+    static extern int GetClassName(nint window, System.Text.StringBuilder name, int count);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
 
-    public static Color Sample(Rectangle widget, Color fallback)
+    // The primary taskbar and the taskbars Windows shows on other displays.
+    static bool IsTaskbar(nint window)
     {
-        var screen = Screen.PrimaryScreen!;
+        var name = new System.Text.StringBuilder(32);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
+    public static Color Sample(Rectangle widget, Screen screen, Color fallback)
+    {
         int height = screen.Bounds.Bottom - screen.WorkingArea.Bottom;
         if (height < 8) return fallback;
-        nint tray = FindWindow("Shell_TrayWnd", null);
-        if (tray == 0) return fallback;
 
         // Read a small patch beside the strip, never the widget's own background.
         // The median rejects text, separators and isolated bright icon pixels.
@@ -25,7 +30,7 @@ internal static class TaskbarColor
         foreach (int x in new[] { widget.Left - width - 3, widget.Right + 3 })
         {
             if (x < screen.Bounds.Left || x + width > screen.Bounds.Right) continue;
-            if (GetAncestor(WindowFromPoint(new Point(x + width / 2, y)), 2) != tray) continue;
+            if (!IsTaskbar(GetAncestor(WindowFromPoint(new Point(x + width / 2, y)), 2))) continue;
             using var patch = new Bitmap(width, 3);
             using var g = Graphics.FromImage(patch);
             try { g.CopyFromScreen(x, y - 1, 0, 0, patch.Size); }
