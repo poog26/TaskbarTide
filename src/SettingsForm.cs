@@ -243,11 +243,13 @@ internal sealed class SettingsForm : Form
 
     private void PopulateAdapters(string currentId)
     {
-        adapter.Items.Add(new AdapterChoice("", "All adapters"));
+        adapter.Items.Add(new AdapterChoice("", "Automatic (physical adapters)"));
+        adapter.Items.Add(new AdapterChoice(NetworkAdapters.All, "All adapters (includes virtual traffic)"));
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().OrderBy(nic => nic.Name, StringComparer.CurrentCultureIgnoreCase))
-                adapter.Items.Add(new AdapterChoice(nic.Id, nic.Name));
+                if (nic.Id == currentId || nic.OperationalStatus != OperationalStatus.Up || NetworkAdapters.Addressed(nic))
+                    adapter.Items.Add(new AdapterChoice(nic.Id, nic.Name));
         }
         catch (NetworkInformationException)
         {

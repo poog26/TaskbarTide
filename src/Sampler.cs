@@ -20,6 +20,7 @@ internal sealed class Sampler
     [DllImport("kernel32.dll")]
     static extern bool GlobalMemoryStatusEx(ref Memory status);
 
+    readonly NetworkAdapters adapters = new();
     readonly Dictionary<string, (long Down, long Up)> previous = new();
     long timestamp;
     ulong idle, kernel, user;
@@ -69,11 +70,8 @@ internal sealed class Sampler
         seen.Clear();
         try
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var nic in adapters.Select(NetworkInterface.GetAllNetworkInterfaces(), Adapter))
             {
-                if (nic.OperationalStatus != OperationalStatus.Up) continue;
-                if (Adapter.Length > 0 ? nic.Id != Adapter :
-                    nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
                 var stats = nic.GetIPStatistics();
                 long received = stats.BytesReceived, sent = stats.BytesSent;
                 seen.Add(nic.Id);

@@ -20,7 +20,7 @@ A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, mem
 Right-click → **Settings** to preview the strip before saving. You can also launch a stopped copy with `--settings`.
 
 - **Appearance:** show everything, network only or system only. Choose the palette, line or filled graphs, or turn strip graphs off. The default background samples a small patch of the adjacent taskbar every five seconds. It matches the local color, not the Windows blur effect. Use light or dark mode for a fixed background.
-- **Network:** choose one adapter or the combined traffic of all active non-loopback, non-tunnel interfaces. Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
+- **Network:** Automatic combines active physical adapters to avoid counting VPN traffic twice. If no physical adapter is available, it uses one active adapter, preferring one with a gateway. You can select a specific adapter or choose **All adapters** to include virtual interfaces (except loopback and tunnel types). Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
 - **History:** choose 30, 60 or 120 seconds. Session totals cover the time since launch, adapter change or the last reset, not just the visible graph.
 - **Behavior:** lock dragging, hide the strip over full-screen apps or start at sign-in. Startup is off by default.
 
@@ -64,7 +64,7 @@ Tide is an independent overlay, not an Explorer extension. **It does not reserve
 
 ## What the numbers mean
 
-- Virtual adapters can count traffic twice. Select your physical adapter to avoid double counting. This isn't an ISP usage meter.
+- Adapter counters include LAN traffic, protocol overhead and other apps. **All adapters** can count the same transfer more than once. This isn't an ISP usage meter.
 - CPU is non-idle time. Memory is physical RAM in use. Both graphs run from 0 to 100%.
 - **GPU** shows the percentage of time kernels ran on the first NVIDIA GPU reported by the driver (NVML). **VRAM** measures dedicated memory occupied, not bandwidth. Click the strip for used and total GiB. Both graphs use a fixed 0–100% scale. Unsupported systems keep the original layout. Disable **GPU compute and VRAM** under Appearance to stop polling, which can help keep a laptop GPU asleep.
 - Tide keeps the most recent 120 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
