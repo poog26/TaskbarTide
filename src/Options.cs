@@ -7,6 +7,13 @@ internal sealed record Options
     public int Layout { get; init; }
     public bool Graphs { get; init; } = true;
     public bool Filled { get; init; } = true;
+    public bool ShowDisks { get; init; } = true;
+    public string DriveLetters { get; init; } = "";
+
+    public static string NormalizeDrives(string? text) =>
+        new((text ?? "").ToUpperInvariant().Where(c => c is >= 'A' and <= 'Z').Distinct().Take(4).ToArray());
+    public bool ShowUsage { get; init; } = UsageMeters.Available;
+    public bool CompactMeters { get; init; } = true;
     public bool Bits { get; init; }
     public bool Locked { get; init; }
     public bool HideFullscreen { get; init; } = true;
@@ -32,6 +39,7 @@ internal sealed record Options
             DownMbps = Math.Clamp(value.DownMbps, 0.01, 1_000_000),
             UpMbps = Math.Clamp(value.UpMbps, 0.01, 1_000_000),
             Adapter = value.Adapter ?? "",
+            DriveLetters = NormalizeDrives(value.DriveLetters),
             Seconds = value.Seconds is 30 or 60 or 120 ? value.Seconds : 60
         };
     }

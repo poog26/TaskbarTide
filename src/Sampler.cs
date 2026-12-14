@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 
 internal sealed class Sampler
 {
+    public DiskActivity Disks { get; } = new();
+    public UsageMeters Usage { get; } = new();
     [DllImport("kernel32.dll")]
     static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
 
@@ -41,8 +43,10 @@ internal sealed class Sampler
 
     public void ResetTotals() => Downloaded = Uploaded = 0;
 
-    public void Sample()
+    public void Sample(Options options)
     {
+        if (options.ShowDisks) Disks.Sample();
+        if (options.ShowUsage) Usage.Refresh();
         long now = Stopwatch.GetTimestamp();
         double elapsed = Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds;
         timestamp = now;

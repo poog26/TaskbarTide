@@ -16,6 +16,8 @@ var history = new Readings();
 for (int i = 0; i <= 120; i++) history.Add(i, 0, 0, 0);
 Check(history.Count == 120 && history[0, 0] == 1 && history[0, 119] == 120, "rolling history order");
 var defaults = new Options();
+Check(Options.NormalizeDrives("x:, D x, Z r, B") == "XDZR", "custom drive order, duplicate removal and four-drive limit");
+Check(Options.Parse("{}").DriveLetters == "" && Options.NormalizeDrives("  ,  ") == "", "automatic drive discovery when no letters are set");
 var auto = defaults with { AllowNonzeroBaseline = true };
 var shared = auto with { ScaleMode = 1 };
 var manual = auto with { ScaleMode = 2, DownMbps = 10, UpMbps = 0.25 };
@@ -61,3 +63,10 @@ Check(traffic.Scale(0, auto).Floor == 0, "real drop to idle restores zero immedi
 Check(Format(0, 125_000, true) == "1.0 Mbps" && Amount(1048576) == "1.0 MiB", "bit rates and byte totals");
 Check(Options.Parse(System.Text.Json.JsonSerializer.Serialize(manual)) == manual, "preferences round trip");
 Check(Options.Parse("{broken") == defaults && Options.Parse("{\"DownMbps\":0}").DownMbps == 0.01, "invalid settings recovery");
+
+UsageWindow ParseUsage(string fields) => UsageWindow.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+    $"<usage><checked>1000</checked><status>OK</status>{fields}</usage>")));
+var usage = ParseUsage("<five_used>12.5</five_used><weekly_used>89</weekly_used>");
+Check(usage.Five == 12.5 && usage.Week == 89 && !usage.IsStale(1100) && usage.IsStale(1601), "usage windows and cache expiry");
+var missing = ParseUsage("<weekly_used>101</weekly_used>");
+Check(double.IsNaN(missing.Five) && double.IsNaN(missing.Week), "missing or invalid quotas are not zero");

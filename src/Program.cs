@@ -116,7 +116,7 @@ internal sealed class Widget : Surface
         tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
             Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleHistory(); };
-        sampler.Sample();
+        sampler.Sample(Chart.Settings);
         timer.Tick += (_, _) => RefreshData();
         timer.Start();
     }
@@ -147,6 +147,7 @@ internal sealed class Widget : Surface
             return false;
         }
         sampler.SelectAdapter(value.Adapter);
+        if (!value.ShowDisks && Chart.Settings.ShowDisks) sampler.Disks.Dispose();
         Chart.Settings = value;
         nextColorCheck = 0;
         PositionWidget();
@@ -163,7 +164,7 @@ internal sealed class Widget : Surface
 
     void RefreshData()
     {
-        sampler.Sample();
+        sampler.Sample(Chart.Settings);
         Chart.AdvanceInspection();
         var screen = Screen.PrimaryScreen!.Bounds;
         var foreground = GetForegroundWindow();
@@ -213,7 +214,7 @@ internal sealed class Widget : Surface
     void PositionHistory()
     {
         var work = Screen.PrimaryScreen!.WorkingArea;
-        int width = Px(400), height = Px(436);
+        int width = Px(400), height = Px(Chart.PanelHeight);
         details.Bounds = new Rectangle(Math.Clamp(Left, work.Left, work.Right - width), Top - height - Px(8), width, height);
     }
 
@@ -275,6 +276,7 @@ internal sealed class Widget : Surface
         if (disposing)
         {
             timer.Dispose();
+            sampler.Disks.Dispose();
             settings?.Dispose();
             tray.Dispose();
             details.Dispose();

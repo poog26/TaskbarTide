@@ -1,19 +1,19 @@
 # Taskbar Tide
 
-A two-row Windows monitor for **download, upload, CPU and memory**. Each reading has a tiny graph so you can tell a spike from a trend without opening Task Manager.
+A two-row monitor for the **Windows 11 taskbar**. Watch network speeds, CPU, memory and disk activity, then click to inspect a spike across the last two minutes. No installer, administrator access or account required.
 
 ![Compact strip with four live readings and sparklines](images/strip.png)
 
-[Download the Windows x64 preview](https://github.com/poog26/TaskbarTide/releases/tag/v0.1.0) · [Report a bug](https://github.com/poog26/TaskbarTide/issues)
+[Download Taskbar Tide for Windows x64](https://github.com/poog26/TaskbarTide/releases/latest/download/TaskbarTide.exe) · [Release notes and SHA-256](https://github.com/poog26/TaskbarTide/releases/latest) · [Report a bug](https://github.com/poog26/TaskbarTide/issues)
 
 ## Get started
 
-1. Save `TaskbarTide.exe` somewhere you want to keep it and run it. The Windows 11 x64 preview is self-contained and unsigned. Windows may show a SmartScreen prompt; compare the SHA-256 hash with the release notes or build from source.
+1. Save `TaskbarTide.exe` in a permanent folder. The Windows 11 x64 build includes its runtime and is unsigned. If SmartScreen warns you, verify the file against the release digest with `Get-FileHash .\TaskbarTide.exe -Algorithm SHA256` in PowerShell, or build from source. Run the executable once verified.
 2. Drag the strip from above the taskbar onto an empty stretch of the taskbar. Drag up to float it again. Tide remembers the position.
 3. Click the strip for history and session totals. Click again or click the chart to close it. Right-click the strip or tray icon for **Settings**, placement options, resetting totals, Task Manager and Exit.
 4. Hover a graph to inspect all four readings at the same timestamp. The marker follows that sample as the graphs scroll. Move off the graph to return to live readings. Click the **Last … s** button to cycle through 30, 60 and 120 seconds and save that range.
 
-![One minute of history with network peaks, CPU and physical memory usage](images/history.png)
+![History panel with network peaks, CPU, memory, session transfers and disk activity](images/history.png)
 
 ## Settings
 
@@ -23,6 +23,30 @@ Right-click → **Settings** to preview the strip before saving. You can also la
 - **Network:** choose one adapter or the combined traffic of all active non-loopback, non-tunnel interfaces. Changing adapters clears network history and session totals. Rate labels can use binary bytes/s or decimal bits/s.
 - **History:** choose 30, 60 or 120 seconds. Session totals cover the time since launch, adapter change or the last reset, not just the visible graph.
 - **Behavior:** lock dragging, hide the strip over full-screen apps or start at sign-in. Startup is off by default.
+
+### Compact meters
+
+Under **Settings → Appearance**, switch the disk and usage groups on independently. Turn off **Compact meters** for wider bars with labels. Click the strip for exact percentages.
+
+- **Disk active time:** leave Drive letters blank to detect the first four letters reported by Windows in alphabetical order. Enter letters such as `S, C, X` to set a custom top-to-bottom order. The bars show 100% minus physical disk idle time, not throughput or space used. Volumes on one disk share its activity. Missing counters show a dash.
+- **Optional quota meters:** three rows show Codex, Claude and Antigravity Gemini, in that order. The left column is five-hour usage and the right is weekly usage. Amber indicates stale data; a dash means unavailable. Normal system monitoring works without a quota source.
+
+### Supplying local quota data (experimental)
+
+Tide does not sign in to AI services or request quotas. A separate data source must update the readings. Enable **Local quota files** under **Appearance** and supply `codex.xml`, `claude.xml` or `antigravity.xml` in `%LOCALAPPDATA%\TaskbarTide\Usage`. Use the Gemini pool for Antigravity. Each UTF-8 file contains one snapshot:
+
+```xml
+<usage>
+  <five_used>12.5</five_used>
+  <weekly_used>36</weekly_used>
+  <checked>1790000000</checked>
+  <status>OK</status>
+</usage>
+```
+
+Use percentages **used** from 0 to 100, not remaining. Omit unavailable percentages. Set `checked` to the actual Unix timestamp in seconds and `status` to `OK` or `STALE`. Readings older than ten minutes are marked cached. Replace files atomically; never include credentials or account identifiers.
+
+Tide checks every 15 seconds. If the folder is absent, it also supports UsageGlance's alternating `-a.txt` and `-b.txt` snapshots in `Documents\Rainmeter\Skins\UsageGlance`. The meters default on only if a source folder exists.
 
 ### Choosing a network scale
 
@@ -36,7 +60,7 @@ Right-click → **Settings** to preview the strip before saving. You can also la
 
 ## How it fits
 
-Tide is an independent overlay, not an Explorer extension. **It does not reserve space or move your taskbar icons.** If an icon slides underneath it, drag Tide aside or choose **Move above taskbar** from its tray menu. This preview targets a bottom taskbar on the primary display. If the work area doesn't leave enough room (including auto-hide), Tide floats above the bottom edge. `--left` starts it at the left edge for that launch.
+Tide is an independent overlay, not an Explorer extension. **It does not reserve space or move your taskbar icons.** If an icon slides underneath it, drag Tide aside or choose **Move above taskbar** from its tray menu. Tide targets a bottom taskbar on the primary display. If the work area doesn't leave enough room (including auto-hide), Tide floats above the bottom edge. `--left` starts it at the left edge for that launch.
 
 ## What the numbers mean
 
@@ -44,11 +68,15 @@ Tide is an independent overlay, not an Explorer extension. **It does not reserve
 - CPU is non-idle time. Memory is physical RAM in use. Both graphs run from 0 to 100%.
 - Tide keeps the most recent 120 samples in memory, sampling about once a second. A dash means there's no valid reading yet. It doesn't inspect packets, send telemetry or save a usage log.
 
-To remove Tide, disable start at sign-in if enabled, exit from the tray and delete the executable. Preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`. The optional startup entry is `TaskbarTide` in the current user's `Software\Microsoft\Windows\CurrentVersion\Run` key.
+## Updates, privacy and removal
+
+To update, exit Tide from its tray menu and replace the executable in the same folder. Settings carry over. Tide reads system counters locally and does not transmit readings. The taskbar color sample is processed in memory, not saved.
+
+To remove Tide, disable start at sign-in if enabled, exit from the tray and delete the executable. Preferences live in `HKEY_CURRENT_USER\Software\TaskbarTide`. The optional startup entry is `TaskbarTide` in the current user's `Software\Microsoft\Windows\CurrentVersion\Run` key. Quota files belong to the external data source and are not deleted.
 
 ## Build and contribute
 
-On Windows with the .NET 8 SDK, from the repository root:
+On Windows with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), from the repository root:
 
 ```powershell
 dotnet run --project checks -c Release

@@ -5,9 +5,13 @@ internal sealed class Plot : IDisposable
 {
     const int StripHeight = 36;
     const int PanelWidth = 400;
-    const int PanelHeight = 436;
-    const int StripInset = 5;
-    const int ColumnGap = 6;
+    string Drives => Settings.DriveLetters.Length == 0 ? sampler.Disks.Detected : Settings.DriveLetters;
+    public int PanelHeight => 436 + (Settings.ShowDisks ? 46 : 0) + (Settings.ShowUsage ? 98 : 0);
+    const int StripInset = 3;
+    const int ColumnGap = 8;
+    const int GraphGap = 4;
+    const int NetworkGraph = 33, SystemGraph = 30;
+    const int NetworkTag = 12, SystemTag = 29;
 
     static readonly string[] Names = ["Download", "Upload", "CPU", "Memory"];
     static readonly string[] ShortNames = ["↓", "↑", "CPU", "RAM"];
@@ -53,9 +57,11 @@ internal sealed class Plot : IDisposable
     public Options Settings { get; set; } = new();
     public Color TaskbarColor { get; set; } = Dark;
     public Color StripBackground => Settings.Theme switch { 1 => Dark, 2 => Light, _ => TaskbarColor };
-    int NetworkWidth => Settings.Graphs ? 146 : 109;
-    int SystemWidth => Settings.Graphs ? 112 : 68;
-    public int StripWidth => 2 * StripInset + (Settings.Layout switch
+    int NetworkWidth => NetworkTag + 54 + (Settings.Graphs ? NetworkGraph + GraphGap : 0);
+    int SystemWidth => SystemTag + 30 + (Settings.Graphs ? SystemGraph + GraphGap : 0);
+    int DiskWidth => Settings.ShowDisks && Drives.Length > 0 ? (Settings.CompactMeters ? 24 : 53) : 0;
+    int UsageWidth => Settings.ShowUsage ? (Settings.CompactMeters ? 43 : 96) : 0;
+    public int StripWidth => 2 * StripInset + DiskWidth + UsageWidth + (Settings.Layout switch
     {
         1 => NetworkWidth,
         2 => SystemWidth,
@@ -111,16 +117,67 @@ internal sealed class Plot : IDisposable
             float x = StripInset + (!network && first == 0 ? NetworkWidth + ColumnGap : 0);
             float y = 1 + 18 * (metric % 2);
             float width = network ? NetworkWidth : SystemWidth;
-            float tag = network ? 16 : 29;
+            float tag = network ? NetworkTag : SystemTag;
             Color accent = Accent(metric, background, ink);
             Text(g, brush, ShortNames[metric], label, accent, x, y);
             if (Settings.Graphs)
             {
-                var box = new RectangleF(x + tag, y + 3, network ? 33 : 30, 11);
+                var box = new RectangleF(x + tag, y + 3, network ? NetworkGraph : SystemGraph, 11);
                 Graph(g, metric, box, start, end, data.Scale(metric, Settings), accent, rule, warning, false);
-                tag += box.Width + 6;
+                tag += box.Width + GraphGap;
             }
-            Text(g, brush, Format(metric, Current(metric, end)), label, ink, x + width, y, width - tag, true);
+            Text(g, brush, Format(metric, Current(metric, end)), label, ink, x + tag, y, width - tag);
+        }
+
+        int left = StripWidth - StripInset - UsageWidth - DiskWidth;
+        if (Settings.ShowDisks)
+        {
+            for (int i = 0; i < Drives.Length; i++)
+            {
+                float row = Math.Min(14, 32f / Drives.Length);
+                float center = 18 + (i - (Drives.Length - 1) / 2f) * row;
+                if (!Settings.CompactMeters)
+                    Text(g, brush, Drives[i].ToString(), micro, ink, left + 4, center - 5);
+                int offset = Settings.CompactMeters ? 4 : 14;
+                Meter(g, brush, new RectangleF(left + offset, center - row / 2 + 1, DiskWidth - offset, row - 2),
+                    sampler.Disks[Drives[i]], Accent(i, background, ink), rule);
+            }
+            left += DiskWidth;
+        }
+        if (Settings.ShowUsage)
+        {
+            int offset = Settings.CompactMeters ? 4 : 42;
+            int width = (UsageWidth - offset - 3) / 2;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            for (int i = 0; i < 3; i++)
+            {
+                int y = 3 + i * 11;
+                var value = sampler.Usage.Values[i];
+                if (!Settings.CompactMeters)
+                    Text(g, brush, UsageMeters.Names[i], small, ink, left + 5, y - 3);
+                var color = value.IsStale(now) ? warning : ProviderColor(i, background, ink);
+                Meter(g, brush, new RectangleF(left + offset, y, width, 8), value.Five, color, rule);
+                Meter(g, brush, new RectangleF(left + offset + width + 3, y, width, 8), value.Week, color, rule);
+            }
+        }
+    }
+
+    readonly Font micro = new("Segoe UI", 8, FontStyle.Bold, GraphicsUnit.Pixel);
+    Color ProviderColor(int i, Color background, Color ink) => Accent(i switch { 0 => 0, 1 => 3, _ => 1 }, background, ink);
+
+    static void Meter(Graphics g, SolidBrush brush, RectangleF box, double percent, Color color, Color track)
+    {
+        brush.Color = track;
+        g.FillRectangle(brush, box);
+        if (double.IsNaN(percent))
+        {
+            brush.Color = color;
+            g.FillRectangle(brush, box.X + box.Width / 2 - 2, box.Y + box.Height / 2 - 1, 4, 2);
+        }
+        else if (percent > 0)
+        {
+            brush.Color = color;
+            g.FillRectangle(brush, box.X, box.Y, Math.Max(1, box.Width * (float)percent / 100), box.Height);
         }
     }
 
@@ -204,6 +261,44 @@ internal sealed class Plot : IDisposable
         g.DrawLine(outline, 204, 398, 204, 416);
         Text(g, brush, "↑ Uploaded", label, Accent(1, card, ink), 214, 398);
         Text(g, brush, Readings.Amount(sampler.Uploaded), label, ink, 375, 398, 90, true);
+
+        int y0 = 429;
+        if (Settings.ShowDisks)
+        {
+            Rounded(g, brush, new RectangleF(13, y0, 374, 40), 9, card, outline);
+            Text(g, brush, "DISK ACTIVE TIME   ·   LIVE", small, muted, 24, y0 + 3);
+            if (Drives.Length == 0) Text(g, brush, "No drive counters available", label, muted, 24, y0 + 17);
+            for (int i = 0; i < Drives.Length; i++)
+            {
+                int x = 24 + i * 91;
+                Text(g, brush, $"{Drives[i]}:", label, Accent(i, card, ink), x, y0 + 17);
+                Text(g, brush, Readings.Format(2, sampler.Disks[Drives[i]]), label, ink, x + 22, y0 + 17);
+            }
+            y0 += 46;
+        }
+        if (Settings.ShowUsage)
+        {
+            Rounded(g, brush, new RectangleF(13, y0, 374, 92), 9, card, outline);
+            Text(g, brush, "USAGE   ·   USED", small, muted, 24, y0 + 5);
+            Text(g, brush, "5 HOURS", small, muted, 156, y0 + 5);
+            Text(g, brush, "WEEKLY", small, muted, 271, y0 + 5);
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            for (int i = 0; i < 3; i++)
+            {
+                int row = y0 + 23 + i * 22;
+                var value = sampler.Usage.Values[i];
+                Color color = ProviderColor(i, card, ink);
+                Text(g, brush, UsageMeters.Names[i], label, color, 24, row);
+                if (value.IsStale(now)) Text(g, brush, value.Checked == 0 ? "No data" : "Cached", small, warning, 83, row + 1);
+                for (int j = 0; j < 2; j++)
+                {
+                    int x = 156 + j * 115;
+                    double used = j == 0 ? value.Five : value.Week;
+                    Meter(g, brush, new RectangleF(x, row + 5, 59, 6), used, color, rule);
+                    Text(g, brush, Readings.Format(2, used), label, ink, x + 102, row, 37, true);
+                }
+            }
+        }
     }
 
     double Current(int metric, int end) => end == 0 ? double.NaN : data[metric, end - 1];
@@ -358,6 +453,7 @@ internal sealed class Plot : IDisposable
     public void Dispose()
     {
         small.Dispose();
+        micro.Dispose();
         label.Dispose();
         reading.Dispose();
         title.Dispose();

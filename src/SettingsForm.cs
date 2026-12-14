@@ -22,6 +22,10 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox palette = Choices("Tide", "Ocean", "High contrast");
     private readonly CheckBox graphs = Check("Show &graphs");
     private readonly CheckBox filled = Check("&Fill area beneath graph lines");
+    private readonly CheckBox disks = Check("Disk active time");
+    private readonly TextBox drives = new() { PlaceholderText = "Auto-detect up to four drives (e.g. C, S, X)" };
+    private readonly CheckBox usage = Check("Local quota files   ·   Codex, Claude and Gemini (5h / weekly)");
+    private readonly CheckBox compact = Check("Compact meters   ·   bars only");
     private readonly ComboBox adapter = Choices();
     private readonly ComboBox units = Choices("Bytes per second (B/s)", "Bits per second (bit/s)");
     private readonly ComboBox history = Choices("30 seconds", "60 seconds", "120 seconds");
@@ -185,8 +189,9 @@ internal sealed class SettingsForm : Form
 
         foreach (var combo in new[] { theme, layout, palette, adapter, units, history, scaleMode })
             combo.SelectedIndexChanged += (_, _) => RefreshPreview();
-        foreach (var check in new[] { graphs, filled, nonzeroBaseline, locked, hideFullscreen, startup })
+        foreach (var check in new[] { graphs, filled, disks, usage, compact, nonzeroBaseline, locked, hideFullscreen, startup })
             check.CheckedChanged += (_, _) => RefreshPreview();
+        drives.TextChanged += (_, _) => RefreshPreview();
         down.TextChanged += (_, _) => RefreshPreview();
         up.TextChanged += (_, _) => RefreshPreview();
         previewTimer.Tick += (_, _) => preview.Invalidate();
@@ -203,6 +208,10 @@ internal sealed class SettingsForm : Form
         AddField(form, "Graph &palette", palette);
         AddWide(form, graphs);
         AddWide(form, filled);
+        AddWide(form, disks);
+        AddField(form, "Drive letters", drives);
+        AddWide(form, usage);
+        AddWide(form, compact);
         return ScrollPage(form);
     }
 
@@ -255,6 +264,10 @@ internal sealed class SettingsForm : Form
         palette.SelectedIndex = options.Palette;
         graphs.Checked = options.Graphs;
         filled.Checked = options.Filled;
+        disks.Checked = options.ShowDisks;
+        drives.Text = options.DriveLetters;
+        usage.Checked = options.ShowUsage;
+        compact.Checked = options.CompactMeters;
         units.SelectedIndex = options.Bits ? 1 : 0;
         history.SelectedIndex = Array.IndexOf(HistorySeconds, options.Seconds);
         scaleMode.SelectedIndex = options.ScaleMode;
@@ -282,6 +295,10 @@ internal sealed class SettingsForm : Form
         Palette = palette.SelectedIndex,
         Graphs = graphs.Checked,
         Filled = filled.Checked,
+        ShowDisks = disks.Checked,
+        DriveLetters = Options.NormalizeDrives(drives.Text),
+        ShowUsage = usage.Checked,
+        CompactMeters = compact.Checked,
         Bits = units.SelectedIndex == 1,
         Seconds = HistorySeconds[history.SelectedIndex],
         ScaleMode = scaleMode.SelectedIndex,
@@ -299,6 +316,8 @@ internal sealed class SettingsForm : Form
         if (loading)
             return;
         filled.Enabled = graphs.Checked;
+        drives.Enabled = disks.Checked;
+        compact.Enabled = disks.Checked || usage.Checked;
         nonzeroBaseline.Enabled = scaleMode.SelectedIndex == 0;
         down.Enabled = up.Enabled = scaleMode.SelectedIndex == 2;
         previewPlot.Settings = ReadOptions(editing: true);
