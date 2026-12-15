@@ -95,6 +95,15 @@ internal sealed class Widget : Surface
     [StructLayout(LayoutKind.Sequential)]
     struct BoundsRect { public int Left, Top, Right, Bottom; }
 
+    delegate void WinEventProc(nint hook, uint kind, nint window, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")]
+    static extern nint SetWinEventHook(uint first, uint last, nint module, WinEventProc callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll")] static extern nint GetDesktopWindow();
+    const uint Foreground = 3, Reorder = 0x8004, SkipOwnProcess = 2;
+    WinEventProc? shellEvent;
+    nint foregroundHook, reorderHook;
+
     const string Key = @"HKEY_CURRENT_USER\Software\TaskbarTide";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     SettingsForm? settings;
@@ -207,6 +216,25 @@ internal sealed class Widget : Surface
     {
         base.OnLoad(e);
         PositionWidget();
+        // Out-of-context events arrive on this UI thread. Keep the delegate
+        // rooted and ignore our own changes to avoid a stacking feedback loop.
+        shellEvent = OnShellEvent;
+        foregroundHook = SetWinEventHook(Foreground, Foreground, 0, shellEvent, 0, 0, SkipOwnProcess);
+        reorderHook = SetWinEventHook(Reorder, Reorder, 0, shellEvent, 0, 0, SkipOwnProcess);
+    }
+
+    void OnShellEvent(nint hook, uint kind, nint window, int obj, int child, uint thread, uint time)
+    {
+        if (kind == Reorder && window != GetDesktopWindow()) return;
+        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        RestoreStrip();
+    }
+
+    void RestoreStrip()
+    {
+        if (!docked || hidden || !Visible || anchor != null || menu.Visible) return;
+        if (TaskbarColor.Covers(Bounds))
+            SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13); // Keep size, position and keyboard focus.
     }
 
     void RefreshData()
@@ -269,7 +297,7 @@ internal sealed class Widget : Surface
         }
         BackColor = Chart.StripBackground;
         if (details.Visible) PositionHistory();
-        else if (!menu.Visible) SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13); // Above Explorer, no activation.
+        RestoreStrip(); // Fallback if shell notifications are unavailable.
     }
 
     void PositionHistory()
@@ -356,6 +384,9 @@ internal sealed class Widget : Surface
     {
         if (disposing)
         {
+            if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
+            if (reorderHook != 0) UnhookWinEvent(reorderHook);
+            foregroundHook = reorderHook = 0;
             timer.Dispose();
             sampler.Disks.Dispose();
             sampler.Gpu.Dispose();

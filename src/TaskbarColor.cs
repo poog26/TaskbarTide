@@ -8,6 +8,9 @@ internal static class TaskbarColor
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
 
+    public static bool Covers(Rectangle widget) =>
+        IsTaskbar(GetAncestor(WindowFromPoint(new Point(widget.Left + widget.Width / 2, widget.Top + widget.Height / 2)), 2));
+
     // The primary taskbar and the taskbars Windows shows on other displays.
     static bool IsTaskbar(nint window)
     {
