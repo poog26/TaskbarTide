@@ -16,7 +16,12 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         var widget = new Widget(args.Contains("--left"));
         if (args.Contains("--settings")) widget.Shown += (_, _) => widget.OpenSettings();
-        Application.Run(widget);
+        // Not Application.Run(widget): that ends the app when the strip's window is destroyed,
+        // which Windows does to owned windows when Explorer (the strip's owner) restarts.
+        var context = new ApplicationContext();
+        widget.FormClosed += (_, _) => context.ExitThread();
+        widget.Show();
+        Application.Run(context);
     }
 }
 
@@ -103,6 +108,13 @@ internal sealed class Widget : Surface
     const uint Foreground = 3, Reorder = 0x8004, SkipOwnProcess = 2;
     WinEventProc? shellEvent;
     nint foregroundHook, reorderHook;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern nint FindWindowEx(nint parent, nint after, string name, string? title);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetOwner(nint window, int index = -8);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern nint SetOwner(nint window, int index, nint owner);
+    /// <summary>Set when Windows destroyed the strip with its owner, e.g. on an Explorer restart.</summary>
+    bool orphaned;
 
     const string Key = @"HKEY_CURRENT_USER\Software\TaskbarTide";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -227,26 +239,68 @@ internal sealed class Widget : Surface
     {
         if (kind == Reorder && window != GetDesktopWindow()) return;
         if (IsDisposed || Disposing || !IsHandleCreated) return;
+        // Leaving a full-screen surface such as Task View must restore the strip at once.
+        if (kind == Foreground) UpdateHidden();
         RestoreStrip();
     }
 
     void RestoreStrip()
     {
         if (!docked || hidden || !Visible || anchor != null || menu.Visible) return;
-        if (TaskbarColor.Covers(Bounds))
+        // An owned strip already rides above its taskbar, even in the raised band Explorer
+        // uses while the taskbar is focused or Start is open; re-raising it would only churn.
+        if (GetOwner(Handle) == 0 && TaskbarColor.Covers(Bounds))
             SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13); // Keep size, position and keyboard focus.
+    }
+
+    /// <summary>The taskbar on the strip's display, or 0 if Explorer has none there.</summary>
+    nint TaskbarOf(Screen screen)
+    {
+        foreach (string name in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+            for (nint bar = FindWindowEx(0, 0, name, null); bar != 0; bar = FindWindowEx(0, bar, name, null))
+                if (GetWindowRect(bar, out var r) && screen.Bounds.IntersectsWith(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)))
+                    return bar;
+        return 0;
+    }
+
+    // A topmost window cannot rise above the taskbar once Explorer lifts it into a higher
+    // band (taskbar focused, Start or Search open). An owned window is always kept above its
+    // owner, so a docked strip owned by its taskbar never disappears behind it.
+    void AdoptTaskbar(Screen screen)
+    {
+        nint owner = docked ? TaskbarOf(screen) : 0;
+        if (GetOwner(Handle) != owner) SetOwner(Handle, -8, owner);
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        base.OnHandleDestroyed(e);
+        if (!Disposing && !IsDisposed && !RecreatingHandle) orphaned = true;
+    }
+
+    /// <summary>Rebuild the strip after Explorer destroyed it together with the old taskbar.</summary>
+    void Recover()
+    {
+        orphaned = false;
+        details.Visible = false;
+        Visible = false;
+        if (!hidden) Visible = true;
+    }
+
+    void UpdateHidden()
+    {
+        bool full = Chart.Settings.HideFullscreen && FullScreenApp(Home);
+        if (hidden == full) return;
+        hidden = full;
+        if (full) { details.Hide(); Hide(); }
+        else { Show(); PositionWidget(); }
     }
 
     void RefreshData()
     {
+        if (orphaned) Recover();
         sampler.Sample(Chart.Settings);
-        bool full = Chart.Settings.HideFullscreen && FullScreenApp(Home);
-        if (hidden != full)
-        {
-            hidden = full;
-            if (full) { details.Hide(); Hide(); }
-            else Show();
-        }
+        UpdateHidden();
         if (anchor != null && !Capture) anchor = null;
         if (hidden || anchor != null) return;
         PositionWidget();
@@ -290,6 +344,7 @@ internal sealed class Widget : Surface
         int x = offset < 0 ? work.Right - width - Px(12) : work.Left + Px(offset);
         int y = docked && bar >= height ? work.Bottom + (bar - height) / 2 : work.Bottom - height - Px(8);
         Bounds = new Rectangle(Fit(x, work.Left, work.Right - width), y, width, height);
+        AdoptTaskbar(screen);
         if (Chart.Settings.Theme == 0 && Environment.TickCount64 >= nextColorCheck)
         {
             Chart.TaskbarColor = TaskbarColor.Sample(Bounds, screen, Chart.TaskbarColor);
